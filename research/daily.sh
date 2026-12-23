@@ -19,5 +19,6 @@ git checkout -q -B list/next
 git rm -q --cached docs/models.json.sig && rm docs/models.json.sig
 git commit -qam "feat(list): better models found on $(date -u +%F)"
 git push -qf origin list/next
-if [ -n "$open" ]; then gh pr edit "$open" --body-file "$report"
+# Not `gh pr edit`: it asks for classic projects, which GitHub has retired, and fails.
+if [ -n "$open" ]; then gh api -X PATCH "repos/{owner}/{repo}/pulls/$open" -F body=@"$report" --silent
 else gh pr create --draft --head list/next --title "Better models found" --body-file "$report"; fi
