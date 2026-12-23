@@ -1,0 +1,38 @@
+// What the menu bar icon shows for a status: how much of the ring is drawn, and a dot when a better model is out.
+
+pub struct Face { fill: f64, dot: bool, }
+
+fn is_busy(state: str) -> bool { return state == "downloading" or state == "starting"; }
+
+// A better model on its way matters more than the one that stays on meanwhile.
+fn work_in(status: str) -> str
+  example work_in("{\"state\":\"ready\",\"upgrade\":{\"state\":\"\"}}") == ""
+  example work_in("{\"state\":\"ready\",\"upgrade\":{\"state\":\"starting\"}}") == "upgrade."
+{
+    if is_busy(json_str(status, "upgrade.state", "")) { return "upgrade."; }
+    return "";
+}
+
+pub fn busy_now(status: str) -> bool
+  example busy_now("{\"state\":\"downloading\"}")
+  example busy_now("{\"state\":\"ready\",\"upgrade\":{\"state\":\"downloading\"}}")
+  example not busy_now("{\"state\":\"ready\",\"upgrade\":{\"state\":\"failed\"}}")
+{
+    return is_busy(json_str(status, f"{work_in(status)}state", ""));
+}
+
+pub fn face_of(status: str, better: bool) -> Face
+  example face_of("{\"state\":\"ready\",\"asleep\":true}", true) == Face { fill: 1.0, dot: true, }
+  example face_of("{\"state\":\"stopped\"}", false) == Face { fill: 0.0, dot: false, }
+  example face_of("{\"state\":\"downloading\",\"done_bytes\":1,\"total_bytes\":4}", false) == Face { fill: 0.25, dot: false, }
+  example face_of("{\"state\":\"downloading\",\"done_bytes\":0,\"total_bytes\":0}", false) == Face { fill: 0.0, dot: false, }
+  example face_of("{\"state\":\"ready\",\"upgrade\":{\"state\":\"downloading\",\"done_bytes\":1,\"total_bytes\":2}}", true) == Face { fill: 0.5, dot: false, }
+  example face_of("not json", false) == Face { fill: 0.0, dot: false, }
+{
+    let work = work_in(status);
+    if json_str(status, f"{work}state", "") == "downloading" {
+        let total = json_f64(status, f"{work}total_bytes", 0.0);
+        return Face { fill: if total > 0.0 { json_f64(status, f"{work}done_bytes", 0.0) / total } else { 0.0 }, dot: false, };
+    }
+    return Face { fill: if json_str(status, "state", "") == "ready" { 1.0 } else { 0.0 }, dot: better, };
+}

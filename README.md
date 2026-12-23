@@ -62,8 +62,14 @@ document.querySelector("up-button").bridge = {
 ```
 
 It follows light and dark. `--up-ground`, `--up-ink`, `--up-soft` and `--up-accent` change its colours, and it sends
-`up-ready` when the model is. `window/up` is a whole app made this way, with
-the same screen in the menu bar, and `kit/states.html` shows every state.
+`up-ready` when the model is. `kit/states.html` shows every state.
+
+## In the menu bar
+
+Up.app (`window/up`) is `up` for a person: a menu bar icon with the same screen under it. The icon is dim when the
+model is off, fills as one downloads, is solid when it is on, and has a dot when a better one is out. It can open at
+login, which does not load the model. Quit only takes the icon away: other apps may be using the model.
+If the menu bar is too full to show the icon, open Up again and it comes up as a window.
 
 ## How it works
 

@@ -1,5 +1,16 @@
-// Up's own window: the shared screen, with the `up` program that sits inside the app behind it.
-// This is also the shortest example of putting the screen in an app: one line for each word.
+// Up in the menu bar: the shared screen, with the `up` program that sits inside the app behind it, and an icon
+// that shows how the model is. Putting the screen in an app takes only the functions from `plan` to `skip`.
+
+import "face";
+
+framework "ServiceManagement";
+link "upmenubar";                  // menubar.m, built by build.sh
+extern fn up_icon(fill: f64, dot: bool);
+extern fn up_opens_at_login() -> bool;
+extern fn up_open_at_login(on: bool);
+extern fn up_quit();
+
+const DAY_MS: i64 = 86_400_000;
 
 fn up_program() -> str uses Env {
     return env("UP_PROGRAM", f"{folder_of(folder_of(arg(0)))}/Resources/up");
@@ -40,3 +51,41 @@ pub fn replace_with(model: str) uses Env, Proc { send_off(f"replace {shell_quote
 pub fn later(model: str) -> str uses Env, Proc { return ask(f"later {shell_quote(model)}"); }
 
 pub fn skip(model: str) -> str uses Env, Proc { return ask(f"skip {shell_quote(model)}"); }
+
+// --- the menu bar ---
+
+pub fn opens_at_login() -> bool uses Ffi { return up_opens_at_login(); }
+
+// Gives how it is now, which macOS may have decided otherwise.
+pub fn open_at_login(on: bool) -> bool uses Ffi { up_open_at_login(on); return up_opens_at_login(); }
+
+// Only the menu bar item goes. The model stays as it is, since other apps may be using it.
+pub fn quit() uses Ffi { up_quit(); }
+
+fn better_is_out() -> bool uses Env, Proc { return json_str(check(), "state", "") == "better"; }
+
+fn answers_offer(call: str) -> bool { return call == "replace_with" or call == "later" or call == "skip"; }
+
+fn main() uses Ui, Env, Proc, Clock, Ffi {
+    var better = false;
+    var ask = timer_after(3000);       // is a better model out? Asked once the icon is up, then daily
+    var next = timer_after(1);
+    while true {
+        arena {
+            let e = next_event();
+            if e.kind == "shutdown" { return; }
+            if e.kind == "call" { run_call(e.id); }
+            if e.kind == "call" and answers_offer(e.name) { better = false; }
+            if e.kind == "timer" and e.id == ask {
+                better = better_is_out();
+                ask = timer_after(DAY_MS);
+            }
+            if e.kind == "timer" and e.id == next {
+                let now = status();
+                let face = face_of(now, better);
+                up_icon(face.fill, face.dot);
+                next = timer_after(if busy_now(now) { 1000 } else { 4000 });
+            }
+        }
+    }
+}
