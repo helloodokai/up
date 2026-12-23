@@ -109,3 +109,7 @@ keeps it up to date.
 
 Approving needs the signing key, which is not in this repo or on GitHub. `up` reads the list straight
 from `main` here, and ignores one that is not signed. Losing the key means every installed copy needs a new build to trust a new list. After a change by hand, run `./sign-list.sh`.
+
+## Licence
+
+[MIT](LICENSE). Models keep their own licences.
