@@ -56,14 +56,15 @@ fn link_model(home: str, m: Model) -> str uses Fs(write), Proc {
 }
 
 // This computer only, and no web page may read the answers. The server's prompt cache is held to 1 GB
-// or 2 (its default is 8), since the main model already fills most of the memory. It must hold a whole conversation of
-// the room there is, or a long one is read again from the start each time: 15,000 tokens of Gemma 4 26B are 1.3 GB.
+// or 3 (its default is 8), since the main model already fills most of the memory. It must hold a whole conversation of
+// the room there is, or a long one is read again from the start each time: 15,000 tokens of Gemma 4 26B are
+// 1.7 GB, and each short question asked between is 0.4 GB more.
 fn shared_args(port: i64, ram_gb: i64) -> str
   example shared_args(81, 16).contains("--host 127.0.0.1 --port 81 ")
   example shared_args(81, 16).contains("--cache-ram 1024")
-  example shared_args(81, 36).contains("--cache-ram 2048")
+  example shared_args(81, 36).contains("--cache-ram 3072")
 {
-    let cache = if ram_gb >= ROOMY_RAM_GB { 2048 } else { 1024 };
+    let cache = if ram_gb >= ROOMY_RAM_GB { 3072 } else { 1024 };
     return f"--host 127.0.0.1 --port {port} --cors-origins localhost --offline --no-ui --cache-ram {cache} -np 1";
 }
 
