@@ -64,6 +64,19 @@ pub fn next_step(ladder: List[str], trials: List[Trial]) -> Next
     return Next.NothingRuns;
 }
 
+pub fn keeps(next: Next, model: str) -> bool
+  example keeps(Next.Keep("a"), "a")
+  example not keeps(Next.Keep("b"), "a")
+  example not keeps(Next.Try("a"), "a")
+  example not keeps(Next.NothingRuns, "a")
+{
+    match next {
+        Keep(id) => { return id == model; }
+        Try(id) => { return false; }
+        NothingRuns => { return false; }
+    }
+}
+
 pub fn speed_of(trials: List[Trial], model: str) -> f64
   example speed_of(list_of([Trial { model: "a", speed: 5.0, }]), "a") == 5.0
   example speed_of(list(Trial), "a") == 0.0

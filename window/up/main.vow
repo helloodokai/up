@@ -1,0 +1,34 @@
+// Up's own window: the shared screen, with the `up` program that sits inside the app behind it.
+// This is also the shortest example of putting the screen in an app: one line for each word.
+
+fn up_program() -> str uses Env {
+    return env("UP_PROGRAM", f"{folder_of(folder_of(arg(0)))}/Resources/up");
+}
+
+fn folder_of(path: str) -> str
+  example folder_of("/a/Up.app/Contents/MacOS/Up") == "/a/Up.app/Contents/MacOS"
+  example folder_of("Up") == "."
+{
+    let parts = path.split("/");
+    if parts.len < 2 { return "."; }
+    var out = parts[0];
+    for i in 1..parts.len - 1 { out += f"/{parts[i]}"; }
+    return out;
+}
+
+fn ask(word: str) -> str uses Env, Proc { return run(f"{shell_quote(up_program())} {word}"); }
+
+// Runs on by itself, so closing the window does not stop a download.
+fn send_off(words: str) uses Env, Proc {
+    run(f"nohup {shell_quote(up_program())} {words} </dev/null >/dev/null 2>&1 &");
+}
+
+pub fn plan() -> str uses Env, Proc { return ask("plan"); }
+
+pub fn status() -> str uses Env, Proc { return ask("status"); }
+
+pub fn stop() -> str uses Env, Proc { return ask("stop"); }
+
+pub fn install() uses Env, Proc { send_off("install --yes"); }
+
+pub fn start() uses Env, Proc { send_off("start"); }

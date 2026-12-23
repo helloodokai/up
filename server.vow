@@ -43,21 +43,27 @@ fn shared_args(port: i64) -> str
     return f"--host 127.0.0.1 --port {port} --cors-origins localhost --offline --no-ui --cache-ram 1024 -np 1";
 }
 
-fn main_args(dir: str, m: Model, port: i64) -> str
-  example main_args("/m", Model { id: "a", name: "A", files: list_of([File { url: "x/a.gguf", bytes: 1, sha256: "", }]), mmproj: no_file(), }, 81).starts_with("-m '/m/a.gguf' --host")
+fn main_args(dir: str, m: Model, port: i64, ram_gb: i64) -> str
+  example main_args("/m", Model { id: "a", name: "A", files: list_of([File { url: "x/a.gguf", bytes: 1, sha256: "", }]), mmproj: no_file(), }, 81, 36).starts_with("-m '/m/a.gguf' --host")
 {
     var images = "";
     if has_vision(m) { images = f" --mmproj {shell_quote(f"{dir}/{file_name(m.mmproj)}")}"; }
-    return f"-m {shell_quote(f"{dir}/{file_name(m.files[0])}")}{images} {shared_args(port)} -c 16384";
+    return f"-m {shell_quote(f"{dir}/{file_name(m.files[0])}")}{images} {shared_args(port)} -c 16384{sleep_args(ram_gb)}";
 }
 
-// With little memory the embedding model leaves it after a minute unused, and comes back when asked.
 fn embedding_args(dir: str, m: Model, port: i64, ram_gb: i64) -> str
-  example embedding_args("/m", Model { id: "a", name: "A", files: list_of([File { url: "x/a.gguf", bytes: 1, sha256: "", }]), mmproj: no_file(), }, 81, 8).ends_with("--sleep-idle-seconds 60")
-  example embedding_args("/m", Model { id: "a", name: "A", files: list_of([File { url: "x/a.gguf", bytes: 1, sha256: "", }]), mmproj: no_file(), }, 81, 9).ends_with("-c 2048")
+  example embedding_args("/m", Model { id: "a", name: "A", files: list_of([File { url: "x/a.gguf", bytes: 1, sha256: "", }]), mmproj: no_file(), }, 81, 9).ends_with("-c 2048 --sleep-idle-seconds 300")
 {
-    let sleep = if ram_gb <= SMALL_RAM_GB { " --sleep-idle-seconds 60" } else { "" };
-    return f"-m {shell_quote(f"{dir}/{file_name(m.files[0])}")} --embedding {shared_args(port)} -c 2048{sleep}";
+    return f"-m {shell_quote(f"{dir}/{file_name(m.files[0])}")} --embedding {shared_args(port)} -c 2048{sleep_args(ram_gb)}";
+}
+
+// A model nobody is using gives its memory back, and loads again by itself at the next question.
+fn sleep_args(ram_gb: i64) -> str
+  example sleep_args(8) == " --sleep-idle-seconds 60"
+  example sleep_args(9) == " --sleep-idle-seconds 300"
+{
+    if ram_gb <= SMALL_RAM_GB { return " --sleep-idle-seconds 60"; }
+    return " --sleep-idle-seconds 300";
 }
 
 fn free_port() -> i64 uses Net("127.0.0.1"), Ffi {
@@ -122,7 +128,7 @@ pub fn start_all(home: str, s: Setup, ram_gb: i64) -> bool uses Fs, Proc, Net("1
     keep_running(home, r);
     if not wait_until_ready(home, r.embedding_pid, r.embedding_port) { stop_all(home); return false; }
     r.main_port = free_port();
-    r.main_pid = launch(home, s.engine, main_args(link_model(home, s.main), s.main, r.main_port), "main");
+    r.main_pid = launch(home, s.engine, main_args(link_model(home, s.main), s.main, r.main_port, ram_gb), "main");
     keep_running(home, r);
     if not wait_until_ready(home, r.main_pid, r.main_port) { stop_all(home); return false; }
     return true;

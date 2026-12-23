@@ -106,6 +106,14 @@ class Service(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(dir=self.work, prefix="a home "))
         self.net.files, self.net.sent, self.net.starts, self.net.rate = {}, {}, {}, 200 * MB
+        self.free_memory(90)
+
+    def free_memory(self, percent):
+        """Stands in for the Mac's own memory_pressure, so no test depends on what else is open."""
+        tool = self.home / "bin/memory_pressure"
+        tool.parent.mkdir(exist_ok=True)
+        tool.write_text(f"#!/bin/sh\necho 'System-wide memory free percentage: {percent}%'\n")
+        tool.chmod(0o755)
 
     def tearDown(self):
         self.run_up("stop")
@@ -134,7 +142,8 @@ class Service(unittest.TestCase):
         return m
 
     def start_up(self, *args):
-        return subprocess.Popen([self.up, *args], env={**os.environ, "UP_HOME": str(self.home)},
+        return subprocess.Popen([self.up, *args], env={**os.environ, "UP_HOME": str(self.home),
+                                                                  "PATH": f"{self.home}/bin:{os.environ['PATH']}"},
                                 stdout=subprocess.PIPE, text=True)
 
     def run_up(self, *args):
@@ -200,6 +209,25 @@ class Service(unittest.TestCase):
         self.assertEqual(self.last("install", "--yes")["state"], "ready")
         self.assertGreater(self.net.starts["good.gguf"][-1], size // 4)
 
+    def test_stop_pauses_an_install(self):
+        size = 12 * MB
+        self.publish([self.model("good", 50, size)])
+        self.net.rate = 4 * MB
+        p = self.start_up("install", "--yes")
+        self.wait_for(lambda: self.net.sent.get("good.gguf", 0) > size // 3)
+        paused = self.last("stop")
+        still_going = subprocess.run(["pgrep", "-f", f"^curl .*{self.home}/files"], capture_output=True).stdout
+        self.assertEqual(still_going, b"")
+        p.communicate(timeout=10)
+        self.assertEqual(paused["state"], "not_installed")
+        self.assertGreater(paused["downloaded_bytes"], size // 4)
+        self.assertEqual(self.last("plan")["choice"]["model"], "good")
+        self.net.rate = 200 * MB
+        self.assertEqual(self.last("install", "--yes")["state"], "ready")
+        starts = self.net.starts["good.gguf"]
+        self.assertEqual(len(starts), 2, starts)
+        self.assertGreater(starts[1], size // 4)
+
     def test_two_apps_share_one_download(self):
         self.publish([self.model("good", 50, 6 * MB)])
         self.net.rate = 4 * MB
@@ -230,6 +258,44 @@ class Service(unittest.TestCase):
         self.publish([self.model("big", "broken"), self.model("small", 9, vision=False)])
         ready = self.last("install", "--yes")
         self.assertEqual((ready["model"], ready["slow"], ready["vision"]), ("small", True, False))
+
+    def test_a_full_memory_is_left_alone(self):
+        self.publish([self.model("good", 50)])
+        self.free_memory(1)
+        self.assertIn("memory", self.last("plan")["error"])
+        self.assertIn("memory", self.last("install", "--yes")["error"])
+        self.assertNotIn("good.gguf", self.net.sent)
+        self.free_memory(90)
+        self.assertEqual(self.last("install", "--yes")["state"], "ready")
+        self.last("stop")
+        self.free_memory(1)
+        self.assertIn("memory", self.last("start")["error"])
+        self.assertEqual(self.last("status")["state"], "stopped")
+
+    def test_a_model_too_big_for_the_machine_is_passed_over(self):
+        big = self.model("big", 90)
+        big["files"][0]["bytes"] = 10 ** 13
+        self.publish([big, self.model("small", 50)])
+        self.assertEqual(self.last("plan")["choice"]["model"], "small")
+        self.publish([big], issued="2026-01-02")
+        self.assertIn("other apps", self.last("plan")["error"])
+
+    def test_a_slow_model_is_unloaded_before_the_next_download(self):
+        self.publish([self.model("big", 12), self.model("small", 60, 12 * MB)])
+        self.net.rate = 4 * MB
+        p = self.start_up("install", "--yes")
+        self.wait_for(lambda: self.net.sent.get("small.gguf", 0) > MB)
+        running = subprocess.run(["pgrep", "-f", f"{self.home}/models/big"], capture_output=True).stdout
+        self.net.rate = 200 * MB
+        p.communicate(timeout=90)
+        self.assertEqual(running, b"")
+
+    def test_a_model_that_never_ran_leaves_nothing_behind(self):
+        bad = self.model("bad", "broken")
+        self.publish([bad])
+        self.assertEqual(self.last("install", "--yes")["state"], "failed")
+        self.assertFalse((self.home / "files" / bad["files"][0]["sha256"]).exists())
+        self.assertFalse((self.home / "models/bad").exists())
 
     def test_a_wrong_file_is_thrown_away(self):
         good = self.model("good", 50)

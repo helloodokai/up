@@ -2,3 +2,5 @@
 dist/
 *.tested.json
 vow/
+window/up/ui/up.js
+window/up/ui/vow.d.ts

@@ -33,6 +33,23 @@ fn parse_free(answer: str) -> i64
     return parse_i64(parts[3], 0) * 1024;
 }
 
+// From `memory_pressure -Q`: the share of memory macOS could give a program without pushing others out.
+fn parse_free_percent(answer: str) -> i64
+  example parse_free_percent("The system has 100 pages\nSystem-wide memory free percentage: 64%\n") == 64
+  example parse_free_percent("System-wide memory free percentage: ?\n") == 0
+  example parse_free_percent("") == 0
+{
+    let parts = words(answer);
+    if parts.len == 0 { return 0; }
+    return parse_i64(parts[parts.len - 1].replace("%", ""), 0);
+}
+
+pub fn ram_bytes(m: Machine) -> i64 { return m.ram_gb * GB; }
+
+pub fn free_memory(m: Machine) -> i64 uses Proc {
+    return ram_bytes(m) * parse_free_percent(run("memory_pressure -Q")) / 100;
+}
+
 pub fn this_machine() -> Machine uses Proc {
     return parse_mac(run("sysctl -n machdep.cpu.brand_string hw.memsize"));
 }

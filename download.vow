@@ -50,10 +50,23 @@ fn curl_command(url: str, part: str, owner: i64) -> str
     return f"rm -f {p}.exit; ( {curl} & c=$!; echo $c >{p}.pid; {watch}; wait $c; echo $? >{p}.exit ) </dev/null >/dev/null 2>&1 &";
 }
 
-// A curl left by an install that was just killed ends within a moment; two must never write one file.
-fn wait_for_old_curl(part: str) uses Fs(read), Proc, Clock {
+// Ends the curl of an install that is gone, and waits for its watcher's last word, so two never write one
+// file. The watcher alone is not enough: a killed install looks alive until the app that ran it notices.
+fn end_old_curl(part: str) uses Fs(read), Proc, Clock {
     let pid = parse_i64(try_read_file(f"{part}.pid", "").trim(), 0);
-    while command_of(pid).contains(part) { sleep_ms(100); }
+    if not command_of(pid).contains(part) { return; }
+    run(f"kill {pid}");
+    for i in 0..30 {
+        if file_size(f"{part}.exit") > 0 { return; }
+        sleep_ms(100);
+    }
+}
+
+// Ends every download, for when an install was just stopped.
+pub fn end_downloads(home: str) uses Fs(read), Proc, Clock {
+    for name in list_dir(f"{home}/files") {
+        if name.ends_with(".part") { end_old_curl(f"{home}/files/{name}"); }
+    }
 }
 
 fn right_hash(path: str, hash: str) -> bool uses Proc {
@@ -79,7 +92,7 @@ fn pull(home: str, f: File, p: Progress, before: i64) uses Fs, Proc, Clock, Ffi 
 fn fetch(home: str, f: File, p: Progress, before: i64) -> str uses Fs, Proc, Clock, Ffi {
     if have(home, f) { return ""; }
     let part = part_of(home, f);
-    wait_for_old_curl(part);
+    end_old_curl(part);
     var stalls = 0;
     while file_size(part) < f.bytes {
         let had = got(home, f);
