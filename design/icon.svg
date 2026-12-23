@@ -1,0 +1,5 @@
+<!-- up: a u, open at the top, and a lime arrow rising out of it. Together they are also a power button. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><defs><filter id="s" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity=".28"/></filter></defs><rect x="100" y="100" width="824" height="824" rx="186" fill="#fff" filter="url(#s)"/>
+<path d="M386.0 409.9A196 196 0 1 0 638.0 409.9" fill="none" stroke="#000" stroke-width="58"/>
+<path d="M512 590V268M424 356L512 268L600 356" fill="none" stroke="#9EDB2E" stroke-width="58"/>
+</svg>

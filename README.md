@@ -1,3 +1,5 @@
+<p align="center"><img src="icon.png" width="128" alt="up"></p>
+
 # up
 
 The best local model for this machine, always. One click gets it, and `up` looks after it. It picks the best model for the machine, downloads it, runs it, and keeps
