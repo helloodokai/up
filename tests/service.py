@@ -367,6 +367,23 @@ class Service(unittest.TestCase):
                 self.assertEqual(self.last("check")["state"], "current")   # tried here once, so not offered again
                 self.last("stop")
 
+    def test_what_is_left_of_a_model_turned_down_is_cleared_away(self):
+        self.offer(60, 12 * MB)
+        self.net.rate = 4 * MB
+        p = self.start_up("replace", "new")
+        self.wait_for(lambda: self.net.sent.get("new.gguf", 0) > MB)
+        self.last("stop")
+        p.communicate(timeout=30)
+        kept = lambda: sum(f.stat().st_size for f in (self.home / "files").iterdir())
+        with_the_rest, old_engine = kept(), self.home / "engine/b0"
+        old_engine.mkdir()
+        self.assertEqual(self.last("check")["state"], "better")
+        self.assertEqual(kept(), with_the_rest)            # still on offer, so it can carry on
+        self.last("skip", "new")
+        self.assertLess(kept(), with_the_rest - MB // 2)
+        self.assertFalse(old_engine.exists())
+        self.assertEqual(self.last("start")["model"], "old")
+
     def test_only_an_offered_model_can_replace(self):
         self.offer(60)
         self.assertEqual(self.last("replace", "nonsense")["state"], "failed")

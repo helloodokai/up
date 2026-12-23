@@ -8,6 +8,7 @@ one() {
   if python3 tests/service.py "Service.$1" >"$log" 2>&1; then echo "ok   $1"; else echo "FAIL $1"; cat "$log"; return 1; fi
 }
 if [ "${1:-}" = one ]; then one "$2"; exit; fi
+python3 tests/test_research.py
 "$VOWC" test main.vow | grep -v '^PASS' || true
 "$VOWC" test main.vow --quick >/dev/null
 grep -o 'def test_[a-z_]*' tests/service.py | cut -c5- |

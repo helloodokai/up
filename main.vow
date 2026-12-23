@@ -106,6 +106,7 @@ fn better_line(home: str) -> str uses Fs, Proc, Clock, Ffi, Io {
     if i.id == "" { fail("Nothing is installed yet"); }
     let c = load_or_fail(home);
     let id = better_model(home, c, this_machine(), i.id);
+    clear_leftovers(home, find_model(c, id));
     if id == "" { return to_json(nothing); }
     let m = find_model(c, id);
     let files = files_for(home, c, m);

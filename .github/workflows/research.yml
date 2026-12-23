@@ -1,0 +1,24 @@
+# Every morning: looks for better models and proposes a new list as one pull request. It cannot sign, so it cannot publish.
+name: research
+on:
+  schedule: [{ cron: "17 5 * * *" }]
+  workflow_dispatch:
+permissions: { contents: write, pull-requests: write }
+concurrency: research
+jobs:
+  propose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: { GH_TOKEN: "${{ github.token }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/test_research.py
+      - run: python3 research/propose.py report.md && cat report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Open the pull request, or bring it up to date
+        run: |
+          git diff --quiet docs/models.json && exit 0
+          git config user.name "up research" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B list/next && git rm -q --cached docs/models.json.sig && rm docs/models.json.sig
+          git commit -qam "feat(list): better models found on $(date -u +%F)"
+          git push -qf origin list/next
+          gh pr edit list/next --body-file report.md || gh pr create --head list/next --title "Better models found" --body-file report.md

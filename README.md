@@ -77,6 +77,8 @@ the same screen in the menu bar, and `kit/states.html` shows every state.
   at the next question; the guard is still there if that turns out to be too much.
 - **Better models**: `check` reads the signed list and offers the best one above the one installed. Nothing downloads
   before a yes. The swap waits for a quiet moment, and a new model that is slow or broken gives the old one back.
+- **It cleans up**: the old model goes once the new one has answered, and `check` clears away half-finished downloads
+  of models turned down and old copies of llama.cpp.
 - **Downloads** carry on where they stopped, and are thrown away if the hash is wrong. Files are kept under
   their hash, so models that share a file share one copy. 5 GB of disk is always left free.
 - **Everything** lives in `~/.up` (`UP_HOME` moves it). It never touches another llama.cpp or Ollama.
@@ -90,5 +92,17 @@ VOWC=$PWD/vow/bin/vowc tests/run.sh
 VOWC=$PWD/vow/bin/vowc ./build.sh     # dist/up and dist/Up.app
 ```
 
-After changing `docs/models.json`, set `issued` to today and run `./sign-list.sh`. It needs the signing key,
-which is not in this repo. Losing that key means every installed copy needs a new build to trust a new list.
+### The list, every day
+
+GitHub runs `research/propose.py` each morning. It scores every open model on four things: reasoning (Epoch AI), and
+chat, images and coding (Arena, where people choose between two answers without knowing whose). It keeps those that read
+images, may be used by anyone, and leave other apps their room on each size of Mac. Then it puts the best of those likely
+to reach 30 tokens a second on top. To replace a model, a new one must be clearly better overall and not clearly worse
+at anything. When that changes the list, it opens one pull request with the evidence.
+
+```sh
+./approve-list.sh      # shows it, checks every file, asks, signs, merges; then it goes online
+```
+
+Approving needs the signing key, which is not in this repo or on GitHub, and an unsigned list is never published. Losing
+the key means every installed copy needs a new build to trust a new list. After a change by hand, run `./sign-list.sh`.

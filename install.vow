@@ -42,16 +42,28 @@ fn try_model(home: str, c: Catalog, m: Model, ram_gb: i64) -> Outcome uses Fs, P
     return Outcome { problem: why_off(home), speed: speed, };
 }
 
-// Removes the downloads and folders of every model but these.
-fn tidy(home: str, s: Setup) uses Fs, Proc {
+// Removes every download, model folder and llama.cpp but what is installed and, when there is one, the better model on
+// offer: a part of it already here saves downloading that part again.
+fn tidy_but(home: str, s: Setup, offered: Model) uses Fs, Proc {
     var wanted = all_files(s.main);
+    for f in all_files(offered) { wanted.push(f); }
     for f in all_files(s.embedding) { wanted.push(f); }
     for name in list_dir(f"{home}/files") {
-        if not holds(wanted, File { url: "", bytes: 0, sha256: name, }) { remove_file(f"{home}/files/{name}"); }
+        if not holds(wanted, File { url: "", bytes: 0, sha256: name.split(".")[0], }) { remove_file(f"{home}/files/{name}"); }
     }
     for id in list_dir(f"{home}/models") {
         if id != s.main.id and id != s.embedding.id { run(f"rm -rf {shell_quote(f"{home}/models/{id}")}"); }
     }
+    for build in list_dir(f"{home}/engine") {
+        if build != s.engine.build { run(f"rm -rf {shell_quote(f"{home}/engine/{build}")}"); }
+    }
+}
+
+fn tidy(home: str, s: Setup) uses Fs, Proc { tidy_but(home, s, no_setup().main); }
+
+// Clears away what is left of a model that was turned down or is no longer on offer. Not while something is being fetched.
+pub fn clear_leftovers(home: str, offered: Model) uses Fs, Proc, Ffi {
+    if take_lock(f"{home}/lock") { tidy_but(home, read_installed(home).setup, offered); }
 }
 
 // Makes the running setup the installed one.
