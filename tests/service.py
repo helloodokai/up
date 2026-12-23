@@ -260,15 +260,21 @@ class Service(unittest.TestCase):
         self.assertEqual((ready["model"], ready["slow"], ready["vision"]), ("small", True, False))
 
     def test_a_full_memory_is_left_alone(self):
-        self.publish([self.model("good", 50)])
+        good = self.model("good", 50)
+        size, good["files"][0]["bytes"] = good["files"][0]["bytes"], 4 * 10 ** 9
+        self.publish([good])
         self.free_memory(1)
         self.assertIn("memory", self.last("plan")["error"])
         self.assertIn("memory", self.last("install", "--yes")["error"])
         self.assertNotIn("good.gguf", self.net.sent)
-        self.free_memory(20)
+        good["files"][0]["bytes"] = size
+        self.publish([good], issued="2026-01-02")
         self.assertEqual(self.last("install", "--yes")["state"], "ready")
         self.last("stop")
-        self.free_memory(1)
+        installed = self.home / "installed.json"
+        kept = json.loads(installed.read_text())
+        kept["setup"]["main"]["files"][0]["bytes"] = 4 * 10 ** 9
+        installed.write_text(json.dumps(kept))
         self.assertIn("memory", self.last("start")["error"])
         self.assertEqual(self.last("status")["state"], "stopped")
 

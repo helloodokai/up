@@ -49,7 +49,7 @@ It follows light and dark. `--up-ground`, `--up-ink`, `--up-soft` and `--up-acce
 - **Choosing**: each model on the ladder is downloaded and timed until one reaches 30 tokens a second. If none
   does, the best that reaches 20 is kept, and failing that the fastest, marked `slow`.
 - **Other apps come first**: a model is only picked if it leaves 18 GB for macOS, Chrome and two more apps (or half
-  the memory, on smaller Macs), and only loaded if that much is free right now. After 5 minutes unused it gives its
+  the memory, on smaller Macs), and only loaded if there is room for it right now without pushing them into swap. After 5 minutes unused it gives its
   memory back, and loads again by itself at the next question, whether or not there is room by then.
 - **Downloads** carry on where they stopped, and are thrown away if the hash is wrong. Files are kept under
   their hash, so models that share a file share one copy. 5 GB of disk is always left free.
