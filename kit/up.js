@@ -142,7 +142,7 @@
       if (!size) return;
       if (canvas.width !== Math.round(size * sharp)) canvas.width = canvas.height = Math.round(size * sharp);
       const css = getComputedStyle(canvas);
-      const ink = css.getPropertyValue("--ink"), accent = css.getPropertyValue("--accent");
+      const ink = css.getPropertyValue("--own-ink"), accent = css.getPropertyValue("--own-accent");
       const mid = canvas.width / 2, reach = mid * 0.93, dot = canvas.width / 380 * 1.7;
       const full = this.goal.tone === "off" ? 0.3 : 0.92;
       pen.clearRect(0, 0, canvas.width, canvas.height);
@@ -249,12 +249,13 @@
   };
 
   const COLOURS = `
-    :host { --ink: var(--up-ink, #000); --soft: var(--up-soft, #6b6b6b); --ground: var(--up-ground, #fff); --accent: var(--up-accent, #32cd32); }
+    :host { --own-ink: var(--up-ink, #000); --own-soft: var(--up-soft, #6b6b6b); --own-ground: var(--up-ground, #fff); --own-accent: var(--up-accent, #32cd32); }
     @media (prefers-color-scheme: dark) {
-      :host { --ink: var(--up-ink, #fff); --soft: var(--up-soft, #949494); --ground: var(--up-ground, #000); }
+      :host { --own-ink: var(--up-ink, #fff); --own-soft: var(--up-soft, #949494); --own-ground: var(--up-ground, #000); }
     }
+    :host { letter-spacing: normal; }
     button { font: inherit; border: 0; background: none; color: inherit; cursor: pointer; }
-    button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }`;
+    button:focus-visible { outline: 2px solid var(--own-ink); outline-offset: 3px; }`;
 
   // Shared by both elements: set `bridge` before or after the element is on the page.
   class Element extends HTMLElement {
@@ -291,7 +292,7 @@
       super();
       const root = this.attachShadow({ mode: "open" });
       root.innerHTML = `<style>${COLOURS}
-        :host { display: grid; justify-items: center; align-content: center; gap: 26px; color: var(--ink); text-align: center;
+        :host { display: grid; justify-items: center; align-content: center; gap: 26px; color: var(--own-ink); text-align: center;
           font-size: 13px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
         .mark { position: relative; width: min(100%, 380px); aspect-ratio: 1; container-type: inline-size; }
         canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -299,13 +300,13 @@
         .big { font-size: 13cqw; font-weight: 300; letter-spacing: -.025em; line-height: 1.05; font-variant-numeric: tabular-nums; }
         .big.name { font-size: 11.5cqw; font-weight: 300; }
         .big.count { font-size: 25cqw; font-weight: 200; }
-        .line { color: var(--soft); max-width: 24ch; text-wrap: balance; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+        .line { color: var(--own-soft); max-width: 30ch; text-wrap: balance; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
         .below { display: grid; justify-items: center; align-content: start; gap: 14px; min-height: 104px; }
-        .go { background: var(--ink); color: var(--ground); font-weight: 600; font-size: 14px; padding: 10px 26px; border-radius: 999px;
+        .go { background: var(--own-ink); color: var(--own-ground); font-weight: 600; font-size: 14px; padding: 10px 26px; border-radius: 999px;
           transition: transform 160ms cubic-bezier(.22, 1, .36, 1), opacity 160ms; }
         .go:hover { opacity: .86; } .go:active { transform: scale(.97); }
-        .foot { color: var(--soft); max-width: 40ch; margin: 0; text-wrap: balance; }
-        .quiet { color: var(--soft); padding: 4px 10px; border-radius: 6px; } .quiet:hover { color: var(--ink); }
+        .foot { color: var(--own-soft); max-width: 40ch; margin: 0; text-wrap: balance; }
+        .quiet { color: var(--own-soft); padding: 4px 10px; border-radius: 6px; } .quiet:hover { color: var(--own-ink); }
         [hidden] { display: none; }
       </style>
       <div class="mark"><canvas aria-hidden="true"></canvas>
@@ -343,35 +344,36 @@
       const root = this.attachShadow({ mode: "open" });
       root.innerHTML = `<style>${COLOURS}
         :host { display: inline-block; }
-        .open { display: inline-flex; align-items: center; gap: 8px; color: var(--soft); padding: 5px 10px; border-radius: 999px;
+        .open { display: inline-flex; align-items: center; gap: 8px; color: var(--own-soft); padding: 5px 10px; border-radius: 999px;
           font-variant-numeric: tabular-nums; transition: color 160ms; }
-        .open:hover { color: var(--ink); }
+        .open:hover { color: var(--own-ink); }
         svg { width: 13px; height: 13px; transform: rotate(-90deg); }
         circle { fill: none; stroke-width: 2.5; stroke: currentColor; opacity: .3; }
-        .part { stroke: var(--ink); opacity: 1; transition: stroke-dashoffset 500ms; }
-        .arc { stroke: var(--accent); opacity: 1; stroke-dasharray: 11.8 100; transform-origin: 8px 8px; transition: transform 500ms, opacity 500ms; }
+        .part { stroke: var(--own-ink); opacity: 1; transition: stroke-dashoffset 500ms; }
+        .arc { stroke: var(--own-accent); opacity: 1; stroke-dasharray: 11.8 100; transform-origin: 8px 8px; transition: transform 500ms, opacity 500ms; }
         :host([tone="off"]) .arc { opacity: .4; }
         :host([tone="warn"]) .arc { opacity: 0; }
         dialog { border: 0; padding: 36px 40px 22px; width: min(460px, calc(100vw - 32px)); max-height: calc(100vh - 32px); border-radius: 20px;
-          background: var(--ground); box-shadow: 0 0 0 .5px color-mix(in srgb, var(--ink) 18%, transparent), 0 30px 90px rgba(0, 0, 0, .45); }
-        dialog::backdrop { background: color-mix(in srgb, var(--ground) 62%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+          background: var(--own-ground); color: var(--own-ink); box-shadow: 0 0 0 .5px color-mix(in srgb, var(--own-ink) 18%, transparent), 0 30px 90px rgba(0, 0, 0, .45); }
+        dialog::backdrop { background: color-mix(in srgb, var(--own-ground) 62%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
         dialog[open] { animation: rise 320ms cubic-bezier(.22, 1, .36, 1); }
         @keyframes rise { from { opacity: 0; transform: translateY(10px) scale(.985); } }
         @media (prefers-reduced-motion: reduce) { dialog[open] { animation: none; } }
-        .shut { position: absolute; top: 12px; right: 14px; width: 28px; height: 28px; border-radius: 50%; color: var(--soft); font-size: 17px; line-height: 1; }
-        .shut:hover { color: var(--ink); }
+        .shut { position: absolute; top: 12px; right: 14px; width: 28px; height: 28px; border-radius: 50%; color: var(--own-soft); font-size: 17px; line-height: 1; }
+        .shut:hover { color: var(--own-ink); }
       </style>
       <button class="open" aria-haspopup="dialog"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/>
         <circle class="part" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>
         <circle class="arc" cx="8" cy="8" r="6" pathLength="100"/></svg><span></span></button>
       <dialog aria-label="Local model"><button class="shut" aria-label="Close">×</button></dialog>`;
       this.label = root.querySelector("span");
-      this.part = root.querySelector(".part");
+      this.progress = root.querySelector(".part");
       this.arc = root.querySelector(".arc");
       this.dialog = root.querySelector("dialog");
       root.querySelector(".open").onclick = () => this.open();
       root.querySelector(".shut").onclick = () => this.dialog.close();
       this.dialog.onclick = (e) => { if (e.target === this.dialog) this.dialog.close(); };
+      this.dialog.onkeydown = (e) => e.stopPropagation();   // the page behind may have shortcuts
       this.dialog.onclose = () => this.dialog.querySelector("up-panel")?.remove();
     }
 
@@ -388,7 +390,7 @@
       this.setAttribute("tone", v.tone);
       this.label.textContent = s === "ready" ? "Local model on" : s === "stopped" ? "Local model off"
         : BUSY.has(s) ? `Local model · ${v.big.toLowerCase()}` : "Get a local model";
-      this.part.style.strokeDashoffset = 100 - 100 * (s === "stopped" ? 0 : v.fill);
+      this.progress.style.strokeDashoffset = 100 - 100 * (s === "stopped" ? 0 : v.fill);
       this.arc.style.transform = `rotate(${(v.fill % 1) * 360}deg)`;
     }
   }
