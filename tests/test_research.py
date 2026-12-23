@@ -1,4 +1,4 @@
-"""The daily research: matching, choosing and ordering, with made-up models."""
+"""The research: matching, choosing and ordering, with made-up models."""
 import json, pathlib, sys, unittest
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "research"))
 import check, machines, pick, propose

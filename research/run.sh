@@ -1,14 +1,15 @@
 #!/bin/sh
-# One morning's research, run by a timer on any machine that may push here (see research/up-research.timer). It has no key,
-# so all it can do is propose: a draft pull request with the evidence, brought up to date each day until it is approved.
+# Looks for better models. It has no key, so all it can do is propose: a draft pull request with the evidence, brought
+# up to date each time until it is approved with ./approve-list.sh.
 set -eu
 cd "$(dirname "$0")/.."
+[ -z "$(git status --porcelain)" ] || { echo "Commit or put away your changes first."; exit 1; }
 git fetch -q origin
-git checkout -q --detach origin/main
-git reset -q --hard
-python3 tests/test_research.py
+back=$(git symbolic-ref -q --short HEAD || git rev-parse HEAD)
 report=$(mktemp)
-trap 'rm -f "$report"' EXIT
+trap 'git checkout -qf "$back"; rm -f "$report"' EXIT
+git checkout -q --detach origin/main
+python3 tests/test_research.py
 python3 research/propose.py "$report"
 open=$(gh pr list --head list/next --state open --json number -q '.[0].number')
 if git diff --quiet docs/models.json; then

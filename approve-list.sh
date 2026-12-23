@@ -1,5 +1,5 @@
 #!/bin/sh
-# Shows the list the daily research proposes. On a yes: signs it and merges it, and every `up` can see it.
+# Shows the list research/run.sh proposed. On a yes: signs it and merges it, and every `up` can see it.
 set -eu
 cd "$(dirname "$0")"
 [ -z "$(git status --porcelain)" ] || { echo "Commit or put away your changes first."; exit 1; }

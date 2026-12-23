@@ -92,9 +92,9 @@ VOWC=$PWD/vow/bin/vowc tests/run.sh
 VOWC=$PWD/vow/bin/vowc ./build.sh     # dist/up and dist/Up.app
 ```
 
-### The list, every day
+### The list
 
-A timer runs `research/daily.sh` each morning. It scores every open model on four things: reasoning (Epoch AI), and
+`research/run.sh` looks for better models. It scores every open model on four things: reasoning (Epoch AI), and
 chat, images and coding (Arena, where people choose between two answers without knowing whose). It keeps those that read
 images, may be used by anyone, and leave other apps their room on each Mac chip and PC graphics card. Then it puts the best of those likely
 to reach 30 tokens a second on top. To replace a model, a new one must be clearly better overall and not clearly worse
