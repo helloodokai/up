@@ -94,17 +94,16 @@ VOWC=$PWD/vow/bin/vowc ./build.sh     # dist/up and dist/Up.app
 
 ### The list
 
-`research/run.sh` looks for better models. It scores every open model on four things: reasoning (Epoch AI), and
-chat, images and coding (Arena, where people choose between two answers without knowing whose). It keeps those that read
-images, may be used by anyone, and leave other apps their room on each Mac chip and PC graphics card. Then it puts the best of those likely
-to reach 30 tokens a second on top. To replace a model, a new one must be clearly better overall and not clearly worse
-at anything. When that changes the list, it opens one draft pull
-request with the evidence, and keeps it up to date.
+`research/run.sh` looks for better models. It scores every open model on four things: reasoning (Epoch AI), and chat,
+images and coding (Arena, where people choose between two answers without knowing whose). It keeps those that read
+images, may be used by anyone, and leave other apps their room on each Mac chip and PC graphics card. Then it puts the
+best of those likely to reach 30 tokens a second on top. To replace a model, a new one must be clearly better overall
+and not clearly worse at anything. When that changes the list, it opens one draft pull request with the evidence, and
+keeps it up to date.
 
 ```sh
 ./approve-list.sh      # shows it, checks every file, asks, signs, merges
 ```
 
-Approving needs the signing key, which is not in this repo or on the machine that does the research. `up` reads the
-list straight from `main` here, and ignores one that is not signed. Losing
-the key means every installed copy needs a new build to trust a new list. After a change by hand, run `./sign-list.sh`.
+Approving needs the signing key, which is not in this repo or on GitHub. `up` reads the list straight
+from `main` here, and ignores one that is not signed. Losing the key means every installed copy needs a new build to trust a new list. After a change by hand, run `./sign-list.sh`.
