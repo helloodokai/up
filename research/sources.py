@@ -74,15 +74,14 @@ def options_of(repo, name, skills):
     info = get_json(f"{HF}/api/models/{repo['id']}")
     tree = get_json(f"{HF}/api/models/{repo['id']}/tree/{info['sha']}?recursive=true")
     config = get_json(f"{HF}/{tagged(info, 'base_model:')}/raw/main/config.json")
+    chosen = {bits: found for bits in pick.QUANTS if (found := pick.files_for(tree, bits))}
+    table = pick.table_of([files for files, _ in chosen.values()])
     out = []
-    for bits in pick.QUANTS:
-        chosen = pick.files_for(tree, bits)
-        if not chosen: continue
-        files, reader = chosen
+    for bits, (files, reader) in chosen.items():
         slug = re.sub(r"[^a-z0-9.]+", "-", base_name(repo).lower())
         out.append(pick.Option(f"{slug}-q{bits}", f"{name} ({bits}-bit)", repo["id"], skills, bits,
                                tuple(as_file(repo["id"], info["sha"], f) for f in files), as_file(repo["id"], info["sha"], reader),
-                               pick.active_share(config), info["gguf"]["architecture"], licence(info)))
+                               table, pick.active_share(config), info["gguf"]["architecture"], licence(info)))
     return out
 
 

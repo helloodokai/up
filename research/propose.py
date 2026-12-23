@@ -4,7 +4,7 @@
 """
 import copy, datetime, json, pathlib, sys
 
-import pick, report
+import machines, pick, report
 
 LIST = pathlib.Path(__file__).parent.parent / "docs" / "models.json"
 FALLBACK = "gemma4-e2b-q4"       # small, quick everywhere, and last on every ladder
@@ -21,24 +21,21 @@ def settle_ids(options, old):
     return [settled(o, listed(o)) for o in options]
 
 
-def ladder_at(rules, ram):
-    return next(r["ladder"] for r in rules if r.get("min_ram_gb", 0) <= ram and not r.get("gpu_gb"))
-
-
 def new_list(old, options, today, knows, newest_engine):
     """`knows` says whether the listed llama.cpp runs a kind of model; `newest_engine` finds one that is newer."""
     last = old["rules"][-1]["ladder"][-1]
     options = settle_ids(options, old)
     embedding = sum(f["bytes"] for f in old["embedding"]["files"])
-    apple = pick.rules([o for o in options if o.id != last], embedding, last, lambda ram: ladder_at(old["rules"], ram))
-    used = [i for r in apple for i in r["ladder"]]
+    def ladder_for(m): return pick.ladder([o for o in options if o.id != last], m, embedding, last, machines.ladder_at(old["rules"], m))
     new = copy.deepcopy(old)
-    new["rules"] = apple + [r for r in old["rules"] if not r.get("apple")]
+    new["rules"] = machines.rules(ladder_for, last)
+    used = {i for r in new["rules"] for i in r["ladder"]}
     models = {m["id"]: m for m in old["models"]} | {o.id: as_model(o) for o in options}
     wanted = dict.fromkeys(i for r in new["rules"] for i in r["ladder"])
     new["models"] = [models[i] for i in wanted if i != last] + [models[last]]
     if not all(knows(o.architecture) for o in options if o.id in used): new["engine"] = newest_engine()
-    same = new["engine"] == old["engine"] and all(ladder_at(old["rules"], ram) == ladder_at(new["rules"], ram) for ram in pick.MACS)
+    same = new["engine"] == old["engine"] and all(
+        machines.ladder_at(old["rules"], m) == machines.ladder_at(new["rules"], m) for m in machines.ALL)
     return old if same else {**new, "issued": today}
 
 

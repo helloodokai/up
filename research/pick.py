@@ -1,4 +1,4 @@
-"""Which models belong on the list, and in what order for each size of Mac. Pure: no network, no files."""
+"""Which models belong on the list, and in what order for each machine. Pure: no network, no files."""
 import re
 from dataclasses import dataclass, replace
 from statistics import mean, pstdev
@@ -12,12 +12,6 @@ SKILLS = ("reasoning", "chat", "images", "coding")
 LEAD, SLIP = 0.15, 0.25              # to replace a model: ahead by this much overall, and behind by less than this at everything
 TOP = 3                              # models on a ladder before the fallback; each may be a big download
 
-OTHER_APPS = 18e9                    # as in plan.vow
-GB, GIB = 1e9, 2 ** 30
-# Macs by memory, with the memory speed in GB/s that is usual for one of that size.
-MACS = {8: 100, 16: 120, 18: 150, 24: 150, 32: 200, 36: 300, 48: 300, 64: 400, 96: 400, 128: 500}
-DENSE, SPARSE = 0.6, 0.4             # how much of that llama.cpp gets: public M1-M3 results, and Gemma 4 26B measured here
-
 
 @dataclass(frozen=True)
 class Option:
@@ -29,7 +23,8 @@ class Option:
     bits: int
     files: tuple            # ({url, bytes, sha256}, ...)
     reader: dict
-    active: float           # the share of the model read for each token
+    table: int              # bytes of `files` that are only looked things up in, a little for each token
+    active: float           # the share of the rest that is read for each token
     architecture: str
     licence: str
 
@@ -94,34 +89,26 @@ def files_for(tree, bits):
     return None
 
 
-def tokens_per_second(o, ram):
-    speed = MACS[ram] * GB * (DENSE if o.active == 1 else SPARSE)
-    return speed / (sum(f["bytes"] for f in o.files) * o.active)
+def table_of(sizes):
+    """Bytes of the parts that are the same in every size of a model: a table kept as it is, looked up and not read through."""
+    if len(sizes) < 2: return 0
+    same = set.intersection(*({f["lfs"]["oid"] for f in files} for files in sizes))
+    return sum(f["size"] for f in sizes[0] if f["lfs"]["oid"] in same)
 
 
-def fits(o, ram, embedding_bytes):
-    """The same rule as plan.vow: leave 18 GB for other apps, or half the memory on a small Mac."""
-    return o.bytes + embedding_bytes <= max(ram * GIB / 2, ram * GIB - OTHER_APPS)
+def speed_on(o, machine): return machine.tokens_per_second(sum(f["bytes"] for f in o.files) - o.table, o.active)
 
 
-def ladder(options, ram, embedding_bytes, fallback, before=()):
+def ladder(options, machine, embedding_bytes, fallback, before=()):
     """Best first: those likely to reach 30 tokens a second by quality, then 20. The fallback is last.
     `before` is the ladder until now: its first model keeps its place until another is clearly better."""
     def rank(o):
-        speed = tokens_per_second(o, ram)
+        speed = speed_on(o, machine)
         return (0, -o.score) if speed >= 30 else (1, -o.score) if speed >= 20 else (2, -speed)
     best = {}                                          # one size of each model: the best that fits
-    for o in sorted((o for o in options if fits(o, ram, embedding_bytes)), key=rank): best.setdefault(squash(o.repo.split("/")[1]), o)
+    for o in sorted((o for o in options if machine.fits(o.bytes + embedding_bytes)), key=rank): best.setdefault(squash(o.repo.split("/")[1]), o)
     quick = [o for o in best.values() if rank(o)[0] < 2 and o.id != fallback]
     kept = next((o for i in before for o in quick if o.id == i), None)
     if kept: quick.sort(key=lambda o: (o != kept and not (rank(o)[0] <= rank(kept)[0] and clearly_better(o, kept)), o == kept))
     return [o.id for o in quick[:TOP]] + [fallback]
 
-
-def rules(options, embedding_bytes, fallback, before=lambda ram: ()):
-    """One rule for each run of sizes with the same ladder, biggest Macs first."""
-    out = []
-    for ram in sorted(MACS):
-        steps = ladder(options, ram, embedding_bytes, fallback, before(ram))
-        if not out or out[-1]["ladder"] != steps: out.append({"apple": True, "min_ram_gb": ram, "ladder": steps})
-    return out[::-1]
