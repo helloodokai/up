@@ -11,9 +11,23 @@ const SMALL_RAM_GB: i64 = 8;
 // next question takes it back in under half a second. llama.cpp's own default is three minutes.
 const HOLD_SECONDS: i64 = 10;
 
-pub struct Running { main_pid: i64, main_port: i64, embedding_pid: i64, embedding_port: i64, }
+// How much one conversation may hold, in tokens. An assistant's own instructions can be 14,000 of them, so a Mac with
+// the memory for it gets twice that and more.
+const ROOM: i64 = 32768;
+const SMALL_ROOM: i64 = 16384;
+const ROOMY_RAM_GB: i64 = 32;
 
-pub fn nothing_running() -> Running { return Running { main_pid: 0, main_port: 0, embedding_pid: 0, embedding_port: 0, }; }
+// `room` is what the main model was started with: 0 from an up that did not say.
+pub struct Running { main_pid: i64, main_port: i64, embedding_pid: i64, embedding_port: i64, room: i64, }
+
+pub fn room(ram_gb: i64) -> i64
+  example room(36) == 32768
+  example room(16) == 16384
+{
+    return if ram_gb >= ROOMY_RAM_GB { ROOM } else { SMALL_ROOM };
+}
+
+pub fn nothing_running() -> Running { return Running { main_pid: 0, main_port: 0, embedding_pid: 0, embedding_port: 0, room: 0, }; }
 
 pub fn read_running(home: str) -> Running uses Fs(read) {
     return from_json(try_read_file(f"{home}/run.json", ""), nothing_running());
@@ -42,11 +56,17 @@ fn link_model(home: str, m: Model) -> str uses Fs(write), Proc {
 }
 
 // This computer only, and no web page may read the answers. The server's prompt cache is held to 1 GB
-// (its default is 8), since the main model already fills most of the memory.
-fn shared_args(port: i64) -> str
-  example shared_args(81).contains("--host 127.0.0.1 --port 81 ")
+// or 3 (its default is 8), since the main model already fills most of the memory. It must hold a whole conversation of
+// the room there is, or a long one is read again from the start each time: 15,000 tokens of Gemma 4 26B are
+// 1.7 GB, and each short question asked between is 0.4 GB more. The main model keeps them at 8 bits (-ctk, -ctv), which
+// halves that, so an assistant that asks ten small things between two long ones still finds the long one read.
+fn shared_args(port: i64, ram_gb: i64) -> str
+  example shared_args(81, 16).contains("--host 127.0.0.1 --port 81 ")
+  example shared_args(81, 16).contains("--cache-ram 1024")
+  example shared_args(81, 36).contains("--cache-ram 3072")
 {
-    return f"--host 127.0.0.1 --port {port} --cors-origins localhost --offline --no-ui --cache-ram 1024 -np 1";
+    let cache = if ram_gb >= ROOMY_RAM_GB { 3072 } else { 1024 };
+    return f"--host 127.0.0.1 --port {port} --cors-origins localhost --offline --no-ui --cache-ram {cache} -np 1";
 }
 
 fn main_args(dir: str, m: Model, port: i64, ram_gb: i64) -> str
@@ -54,13 +74,13 @@ fn main_args(dir: str, m: Model, port: i64, ram_gb: i64) -> str
 {
     var images = "";
     if has_vision(m) { images = f" --mmproj {shell_quote(f"{dir}/{file_name(m.mmproj)}")}"; }
-    return f"-m {shell_quote(f"{dir}/{file_name(m.files[0])}")}{images} {shared_args(port)} -c 16384{sleep_args(ram_gb)}";
+    return f"-m {shell_quote(f"{dir}/{file_name(m.files[0])}")}{images} {shared_args(port, ram_gb)} -c {room(ram_gb)} -ctk q8_0 -ctv q8_0{sleep_args(ram_gb)}";
 }
 
 fn embedding_args(dir: str, m: Model, port: i64, ram_gb: i64) -> str
   example embedding_args("/m", Model { id: "a", name: "A", files: list_of([File { url: "x/a.gguf", bytes: 1, sha256: "", }]), mmproj: no_file(), }, 81, 9).ends_with("-c 2048 --sleep-idle-seconds 300")
 {
-    return f"-m {shell_quote(f"{dir}/{file_name(m.files[0])}")} --embedding {shared_args(port)} -c 2048{sleep_args(ram_gb)}";
+    return f"-m {shell_quote(f"{dir}/{file_name(m.files[0])}")} --embedding {shared_args(port, SMALL_RAM_GB)} -c 2048{sleep_args(ram_gb)}";
 }
 
 // A model nobody is using gives its memory back, and loads again by itself at the next question.
@@ -134,6 +154,7 @@ pub fn start_all(home: str, s: Setup, ram_gb: i64) -> bool uses Fs, Proc, Net("1
     keep_running(home, r);
     if not wait_until_ready(home, r.embedding_pid, r.embedding_port) { stop_all(home); return false; }
     r.main_port = free_port();
+    r.room = room(ram_gb);
     r.main_pid = launch(home, s.engine, main_args(link_model(home, s.main), s.main, r.main_port, ram_gb), "main");
     keep_running(home, r);
     if not wait_until_ready(home, r.main_pid, r.main_port) { stop_all(home); return false; }

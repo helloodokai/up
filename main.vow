@@ -22,7 +22,7 @@ struct Quiet { state: str, name: str, downloaded_bytes: i64, why: str, }
 struct Better { state: str, model: str, name: str, vision: bool, download_bytes: i64, replaces: str, enough_disk: bool, }
 
 fn ready_line(r: Running, i: Installed, upgrade: Progress, asleep: bool) -> str
-  example json_str(ready_line(Running { main_pid: 1, main_port: 81, embedding_pid: 2, embedding_port: 82, }, Installed { setup: no_setup(), vision: true, speed: 41.0, }, failed(""), false), "base_url", "") == "http://127.0.0.1:81/v1"
+  example json_str(ready_line(Running { main_pid: 1, main_port: 81, embedding_pid: 2, embedding_port: 82, room: 0, }, Installed { setup: no_setup(), vision: true, speed: 41.0, }, failed(""), false), "base_url", "") == "http://127.0.0.1:81/v1"
 {
     return to_json(Ready {
         state: "ready",
@@ -73,7 +73,10 @@ fn start_command(home: str) uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi, Io {
     wait_for_turn(home);
     let i = read_installed(home);
     if i.setup.main.id == "" { fail("Nothing is installed yet"); }
-    if not both_up(home, read_running(home)) {
+    let now = read_running(home);
+    // one an older up started with less room is started again, unless it is in the middle of an answer
+    let cramped = now.room < room(this_machine().ram_gb) and not is_answering(home, now);
+    if not both_up(home, now) or cramped {
         let problem = crowded(i.setup.main);
         if problem != "" { stay_off(home, problem); }
         report(home, working("starting", i.setup.main.id, 0, 0));

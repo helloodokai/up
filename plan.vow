@@ -9,7 +9,13 @@ const SPARE_DISK: i64 = 5_000_000_000;   // never fill the disk past this
 // macOS, Chrome and two more apps, as measured on a busy Mac: 6 + 10 + 2 GB.
 const OTHER_APPS: i64 = 18_000_000_000;
 
-const WORKING_MEMORY: i64 = 500_000_000;    // beyond its files, as measured: 0.4 GB for a 15 GB model
+// What a model works in beyond its files, as measured: 1.3 GB for a 15 GB one holding a long conversation.
+fn working_memory(size: i64) -> i64
+  example working_memory(15_000_000_000) == 1_500_000_000
+  example working_memory(3_000_000_000) == 500_000_000
+{
+    return max(500_000_000, size / 10);
+}
 
 pub struct Option { model: str, name: str, vision: bool, download_bytes: i64, }
 
@@ -36,7 +42,7 @@ pub fn usable(c: Catalog, m: Machine) -> List[str] {
 
 // Why this model must not be loaded now, "" when it may.
 pub fn crowded(model: Model) -> str uses Proc {
-    let short = needs(model) + WORKING_MEMORY - findable_memory();
+    let short = needs(model) + working_memory(needs(model)) - findable_memory();
     if short <= 0 { return ""; }
     return f"Your other apps need the memory right now. Close some to free {short / 1_000_000_000 + 1} GB and try again.";
 }
