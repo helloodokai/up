@@ -33,22 +33,34 @@ fn parse_free(answer: str) -> i64
     return parse_i64(parts[3], 0) * 1024;
 }
 
-// From `memory_pressure -Q`: the share of memory macOS could give a program without pushing others out.
-fn parse_free_percent(answer: str) -> i64
-  example parse_free_percent("The system has 100 pages\nSystem-wide memory free percentage: 64%\n") == 64
-  example parse_free_percent("System-wide memory free percentage: ?\n") == 0
-  example parse_free_percent("") == 0
+// One number from `vm_stat`, by the words before it.
+fn vm_figure(answer: str, name: str) -> i64
+  example vm_figure("Mach (page size of 16384 bytes)\nPages free:   12.\nFile-backed pages:  30.\n", "File-backed pages:") == 30
+  example vm_figure("Pages free:   12.\n", "File-backed pages:") == 0
+  example vm_figure("(page size of 16384 bytes)\n", "page size of") == 16384
 {
-    let parts = words(answer);
-    if parts.len == 0 { return 0; }
-    return parse_i64(parts[parts.len - 1].replace("%", ""), 0);
+    for line in answer.lines() {
+        let parts = line.split(name);
+        if parts.len > 1 {
+            let found = words(parts[1]);
+            if found.len > 0 { return parse_i64(found[0].replace(".", ""), 0); }
+        }
+    }
+    return 0;
+}
+
+// Memory nobody uses, and files macOS only keeps in case. Its own "free percentage" is higher, as it counts
+// what it could squeeze out of other apps.
+fn parse_free_memory(answer: str) -> i64
+  example parse_free_memory("(page size of 16384 bytes)\nPages free: 2.\nFile-backed pages: 3.\n") == 81920
+  example parse_free_memory("") == 0
+{
+    return (vm_figure(answer, "Pages free:") + vm_figure(answer, "File-backed pages:")) * vm_figure(answer, "page size of");
 }
 
 pub fn ram_bytes(m: Machine) -> i64 { return m.ram_gb * GB; }
 
-pub fn free_memory(m: Machine) -> i64 uses Proc {
-    return ram_bytes(m) * parse_free_percent(run("memory_pressure -Q")) / 100;
-}
+pub fn free_memory() -> i64 uses Proc { return parse_free_memory(run("vm_stat")); }
 
 pub fn this_machine() -> Machine uses Proc {
     return parse_mac(run("sysctl -n machdep.cpu.brand_string hw.memsize"));

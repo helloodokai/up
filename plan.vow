@@ -9,7 +9,7 @@ const SPARE_DISK: i64 = 5_000_000_000;   // never fill the disk past this
 // macOS, Chrome and two more apps, as measured on a busy Mac: 6 + 10 + 2 GB.
 const OTHER_APPS: i64 = 18_000_000_000;
 
-const SPARE_MEMORY: i64 = 2_000_000_000; // what loading a model leaves free
+const WORKING_MEMORY: i64 = 3_000_000_000; // what a model needs beyond its files, and a little left free
 
 pub struct Option { model: str, name: str, vision: bool, download_bytes: i64, }
 
@@ -35,8 +35,8 @@ fn usable(c: Catalog, m: Machine) -> List[str] {
 }
 
 // Why this model must not be loaded now, "" when it may.
-pub fn crowded(model: Model, m: Machine) -> str uses Proc {
-    let short = needs(model) + SPARE_MEMORY - free_memory(m);
+pub fn crowded(model: Model) -> str uses Proc {
+    let short = needs(model) + WORKING_MEMORY - free_memory();
     if short <= 0 { return ""; }
     return f"Your other apps need the memory right now. Close some to free {short / 1_000_000_000 + 1} GB and try again.";
 }
@@ -47,7 +47,7 @@ pub struct Choice { ladder: List[str], problem: str, }
 pub fn choose_for(c: Catalog, m: Machine) -> Choice uses Proc {
     let ladder = usable(c, m);
     if ladder.len == 0 { return Choice { ladder: ladder, problem: "No model on the list leaves this Mac enough memory for its other apps.", }; }
-    return Choice { ladder: ladder, problem: crowded(find_model(c, ladder[0]), m), };
+    return Choice { ladder: ladder, problem: crowded(find_model(c, ladder[0])), };
 }
 
 // What installing this model would still have to download, once `also` is here too.

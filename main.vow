@@ -138,7 +138,7 @@ fn start_command(home: str) uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi, Io {
     let i = read_installed(home);
     if i.setup.main.id == "" { fail("Nothing is installed yet"); }
     if not both_up(home, read_running(home)) {
-        let problem = crowded(i.setup.main, this_machine());
+        let problem = crowded(i.setup.main);
         if problem != "" { fail(problem); }
         report(home, working("starting", i.setup.main.id, 0, 0));
         let started = start_all(home, i.setup, this_machine().ram_gb);

@@ -106,13 +106,13 @@ class Service(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(dir=self.work, prefix="a home "))
         self.net.files, self.net.sent, self.net.starts, self.net.rate = {}, {}, {}, 200 * MB
-        self.free_memory(90)
+        self.free_memory(20)
 
-    def free_memory(self, percent):
-        """Stands in for the Mac's own memory_pressure, so no test depends on what else is open."""
-        tool = self.home / "bin/memory_pressure"
+    def free_memory(self, gigabytes):
+        """Stands in for the Mac's own vm_stat, so no test depends on what else is open."""
+        tool = self.home / "bin/vm_stat"
         tool.parent.mkdir(exist_ok=True)
-        tool.write_text(f"#!/bin/sh\necho 'System-wide memory free percentage: {percent}%'\n")
+        tool.write_text(f"#!/bin/sh\necho '(page size of 1000 bytes)'\necho 'Pages free: {gigabytes}000000.'\n")
         tool.chmod(0o755)
 
     def tearDown(self):
@@ -265,7 +265,7 @@ class Service(unittest.TestCase):
         self.assertIn("memory", self.last("plan")["error"])
         self.assertIn("memory", self.last("install", "--yes")["error"])
         self.assertNotIn("good.gguf", self.net.sent)
-        self.free_memory(90)
+        self.free_memory(20)
         self.assertEqual(self.last("install", "--yes")["state"], "ready")
         self.last("stop")
         self.free_memory(1)
