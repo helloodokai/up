@@ -42,6 +42,38 @@
       }
     },
     {
+      "id": "inkling-2-mini-q4",
+      "name": "Inkling 2 Mini (4-bit)",
+      "files": [
+        {
+          "url": "https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/8078d149286eec7193795413b9e0643da6d11fa1/Inkling-2-Mini-UD-Q4_K_XL.gguf",
+          "bytes": 17629760736,
+          "sha256": "e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3"
+        }
+      ],
+      "mmproj": {
+        "url": "https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/8078d149286eec7193795413b9e0643da6d11fa1/mmproj-F16.gguf",
+        "bytes": 639348160,
+        "sha256": "3bff75ffeb2d6e0371ba7bd42e30d26a7d98aea681fa44b03b5a20891cfa2c5f"
+      }
+    },
+    {
+      "id": "gemma4-26b-q4",
+      "name": "Gemma 4 26B (4-bit)",
+      "files": [
+        {
+          "url": "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF/resolve/7b92b5b28818151e8669af2e45e88d6086f490dd/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
+          "bytes": 14249047104,
+          "sha256": "a7c5bc715f5ff8e99a3e8901ce7d2b42b402c669bf24f7c5250747633d0f5891"
+        }
+      ],
+      "mmproj": {
+        "url": "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF/resolve/7b92b5b28818151e8669af2e45e88d6086f490dd/mmproj-F16.gguf",
+        "bytes": 1193058784,
+        "sha256": "d00f211a7d4f7fb19bd9b75d8e9342eccffb5920b08fd9562167560fdfcc5dd1"
+      }
+    },
+    {
       "id": "qwen4-35b-q3",
       "name": "Qwen4 35B (3-bit)",
       "files": [
@@ -63,19 +95,83 @@
       }
     },
     {
-      "id": "gemma4-26b-q4",
-      "name": "Gemma 4 26B (4-bit)",
+      "id": "inkling-2-mini-q3",
+      "name": "Inkling 2 Mini (3-bit)",
       "files": [
         {
-          "url": "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF/resolve/7b92b5b28818151e8669af2e45e88d6086f490dd/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf",
-          "bytes": 14249047104,
-          "sha256": "a7c5bc715f5ff8e99a3e8901ce7d2b42b402c669bf24f7c5250747633d0f5891"
+          "url": "https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/8078d149286eec7193795413b9e0643da6d11fa1/Inkling-2-Mini-UD-Q3_K_XL.gguf",
+          "bytes": 13631779296,
+          "sha256": "e2d03e8c92ac21cff0e3309b95f40dfd27d1825184f0d2bc09db249797273639"
         }
       ],
       "mmproj": {
-        "url": "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-qat-GGUF/resolve/7b92b5b28818151e8669af2e45e88d6086f490dd/mmproj-F16.gguf",
+        "url": "https://huggingface.co/unsloth/Inkling-2-Mini-GGUF/resolve/8078d149286eec7193795413b9e0643da6d11fa1/mmproj-F16.gguf",
+        "bytes": 639348160,
+        "sha256": "3bff75ffeb2d6e0371ba7bd42e30d26a7d98aea681fa44b03b5a20891cfa2c5f"
+      }
+    },
+    {
+      "id": "gemma-4-31b-it-q3",
+      "name": "Gemma 4 31B IT QAT (3-bit)",
+      "files": [
+        {
+          "url": "https://huggingface.co/unsloth/gemma-4-31B-it-GGUF/resolve/c1ac76e99d5513b141e8adde7288b85c3f9c32ec/gemma-4-31B-it-UD-Q3_K_XL.gguf",
+          "bytes": 15380222912,
+          "sha256": "73f1de2bde15da19362e5760febc01cd31e4e72f5c29561b7ead63ee2a28c716"
+        }
+      ],
+      "mmproj": {
+        "url": "https://huggingface.co/unsloth/gemma-4-31B-it-GGUF/resolve/c1ac76e99d5513b141e8adde7288b85c3f9c32ec/mmproj-F16.gguf",
+        "bytes": 1198957024,
+        "sha256": "6edcca228213c28d3567a35d22f849eea52d8360875093851959adf5d2f270eb"
+      }
+    },
+    {
+      "id": "qwen3.5-35b-a3b-q3",
+      "name": "Qwen3.5-35B-A3B (3-bit)",
+      "files": [
+        {
+          "url": "https://huggingface.co/unsloth/Qwen3.5-35B-A3B-GGUF/resolve/bc014a17be43adabd7066b7a86075ff935c6a4e2/Qwen3.5-35B-A3B-UD-Q3_K_XL.gguf",
+          "bytes": 16601176704,
+          "sha256": "fef37f41877128b0c82195c5cd173ca0e02394f48c7667dbf96172fa300fc945"
+        }
+      ],
+      "mmproj": {
+        "url": "https://huggingface.co/unsloth/Qwen3.5-35B-A3B-GGUF/resolve/bc014a17be43adabd7066b7a86075ff935c6a4e2/mmproj-F16.gguf",
+        "bytes": 899283648,
+        "sha256": "a516ab92e8240da4734d68352bdfba84c16e830ee40010b8fac80d69c77272ff"
+      }
+    },
+    {
+      "id": "gemma-4-31b-it-qat-q4",
+      "name": "Gemma 4 31B IT QAT (4-bit)",
+      "files": [
+        {
+          "url": "https://huggingface.co/unsloth/gemma-4-31B-it-qat-GGUF/resolve/43cc1aeb31adf47ec06a854507ce552cd9862e6f/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf",
+          "bytes": 17287670048,
+          "sha256": "00b5a7c497f0c8934033088c10a7fa9a4c015e46ee6d89e9c6890650ba5d0e71"
+        }
+      ],
+      "mmproj": {
+        "url": "https://huggingface.co/unsloth/gemma-4-31B-it-qat-GGUF/resolve/43cc1aeb31adf47ec06a854507ce552cd9862e6f/mmproj-F16.gguf",
+        "bytes": 1198957024,
+        "sha256": "4775e1bf6ef6f8df94caed2d672c74432f0722565e5225a170c72949ebe4cf23"
+      }
+    },
+    {
+      "id": "gemma-4-26b-a4b-it-q3",
+      "name": "Gemma 4 26B A4B (3-bit)",
+      "files": [
+        {
+          "url": "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF/resolve/c099eb48e663fd284577b04978a94ffccb261841/gemma-4-26B-A4B-it-UD-Q3_K_XL.gguf",
+          "bytes": 12907280096,
+          "sha256": "90a918830420e6a36e01c0d219e563f1d0ca7f223dffd90ad4e02ef4f3253fde"
+        }
+      ],
+      "mmproj": {
+        "url": "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF/resolve/c099eb48e663fd284577b04978a94ffccb261841/mmproj-F16.gguf",
         "bytes": 1193058784,
-        "sha256": "d00f211a7d4f7fb19bd9b75d8e9342eccffb5920b08fd9562167560fdfcc5dd1"
+        "sha256": "418a6d8723067cd712235facbbc5cba6c8fbbd413fc1292d2aace5a027d5a42f"
       }
     },
     {
@@ -98,18 +194,147 @@
   "rules": [
     {
       "apple": true,
+      "min_ram_gb": 64,
+      "min_speed": 270,
+      "ladder": [
+        "qwen4-35b-q4",
+        "inkling-2-mini-q4",
+        "gemma4-26b-q4",
+        "gemma4-e2b-q4"
+      ]
+    },
+    {
+      "apple": true,
+      "min_ram_gb": 48,
+      "min_speed": 200,
+      "ladder": [
+        "qwen4-35b-q3",
+        "inkling-2-mini-q4",
+        "gemma4-26b-q4",
+        "gemma4-e2b-q4"
+      ]
+    },
+    {
+      "apple": true,
+      "min_ram_gb": 48,
+      "min_speed": 100,
+      "ladder": [
+        "qwen4-35b-q3",
+        "inkling-2-mini-q3",
+        "gemma4-26b-q4",
+        "gemma4-e2b-q4"
+      ]
+    },
+    {
+      "apple": true,
+      "min_ram_gb": 36,
+      "min_speed": 800,
+      "ladder": [
+        "gemma4-26b-q4",
+        "inkling-2-mini-q4",
+        "gemma-4-31b-it-q3",
+        "gemma4-e2b-q4"
+      ]
+    },
+    {
+      "apple": true,
+      "min_ram_gb": 36,
+      "min_speed": 200,
+      "ladder": [
+        "gemma4-26b-q4",
+        "inkling-2-mini-q4",
+        "qwen3.5-35b-a3b-q3",
+        "gemma4-e2b-q4"
+      ]
+    },
+    {
+      "apple": true,
+      "min_ram_gb": 36,
+      "min_speed": 100,
+      "ladder": [
+        "gemma4-26b-q4",
+        "inkling-2-mini-q3",
+        "qwen3.5-35b-a3b-q3",
+        "gemma4-e2b-q4"
+      ]
+    },
+    {
+      "apple": true,
+      "min_ram_gb": 32,
+      "min_speed": 100,
+      "ladder": [
+        "gemma4-26b-q4",
+        "inkling-2-mini-q3",
+        "gemma4-e2b-q4"
+      ]
+    },
+    {
+      "gpu_gb": 32,
+      "min_ram_gb": 16,
+      "ladder": [
+        "qwen4-35b-q4",
+        "inkling-2-mini-q4",
+        "gemma-4-31b-it-qat-q4",
+        "gemma4-e2b-q4"
+      ]
+    },
+    {
+      "gpu_gb": 24,
       "min_ram_gb": 32,
       "ladder": [
         "qwen4-35b-q4",
+        "inkling-2-mini-q4",
+        "gemma-4-31b-it-qat-q4",
+        "gemma4-e2b-q4"
+      ]
+    },
+    {
+      "gpu_gb": 24,
+      "min_ram_gb": 16,
+      "ladder": [
         "qwen4-35b-q3",
-        "gemma4-26b-q4"
+        "inkling-2-mini-q4",
+        "gemma-4-31b-it-qat-q4",
+        "gemma4-e2b-q4"
       ]
     },
     {
       "gpu_gb": 16,
       "min_ram_gb": 32,
       "ladder": [
-        "qwen4-35b-q3"
+        "qwen4-35b-q3",
+        "inkling-2-mini-q4",
+        "gemma4-26b-q4",
+        "gemma4-e2b-q4"
+      ]
+    },
+    {
+      "gpu_gb": 16,
+      "min_ram_gb": 16,
+      "ladder": [
+        "inkling-2-mini-q4",
+        "gemma4-26b-q4",
+        "qwen3.5-35b-a3b-q3",
+        "gemma4-e2b-q4"
+      ]
+    },
+    {
+      "gpu_gb": 12,
+      "min_ram_gb": 16,
+      "ladder": [
+        "inkling-2-mini-q3",
+        "gemma4-26b-q4",
+        "qwen3.5-35b-a3b-q3",
+        "gemma4-e2b-q4"
+      ]
+    },
+    {
+      "gpu_gb": 8,
+      "min_ram_gb": 16,
+      "ladder": [
+        "inkling-2-mini-q3",
+        "gemma-4-26b-a4b-it-q3",
+        "gemma4-e2b-q4"
       ]
     },
     {
