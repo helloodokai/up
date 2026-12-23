@@ -58,7 +58,8 @@ fn link_model(home: str, m: Model) -> str uses Fs(write), Proc {
 // This computer only, and no web page may read the answers. The server's prompt cache is held to 1 GB
 // or 3 (its default is 8), since the main model already fills most of the memory. It must hold a whole conversation of
 // the room there is, or a long one is read again from the start each time: 15,000 tokens of Gemma 4 26B are
-// 1.7 GB, and each short question asked between is 0.4 GB more.
+// 1.7 GB, and each short question asked between is 0.4 GB more. The main model keeps them at 8 bits (-ctk, -ctv), which
+// halves that, so an assistant that asks ten small things between two long ones still finds the long one read.
 fn shared_args(port: i64, ram_gb: i64) -> str
   example shared_args(81, 16).contains("--host 127.0.0.1 --port 81 ")
   example shared_args(81, 16).contains("--cache-ram 1024")
@@ -73,7 +74,7 @@ fn main_args(dir: str, m: Model, port: i64, ram_gb: i64) -> str
 {
     var images = "";
     if has_vision(m) { images = f" --mmproj {shell_quote(f"{dir}/{file_name(m.mmproj)}")}"; }
-    return f"-m {shell_quote(f"{dir}/{file_name(m.files[0])}")}{images} {shared_args(port, ram_gb)} -c {room(ram_gb)}{sleep_args(ram_gb)}";
+    return f"-m {shell_quote(f"{dir}/{file_name(m.files[0])}")}{images} {shared_args(port, ram_gb)} -c {room(ram_gb)} -ctk q8_0 -ctv q8_0{sleep_args(ram_gb)}";
 }
 
 fn embedding_args(dir: str, m: Model, port: i64, ram_gb: i64) -> str
