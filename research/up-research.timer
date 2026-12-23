@@ -1,0 +1,10 @@
+# cp research/up-research.* ~/.config/systemd/user/ && systemctl --user enable --now up-research.timer
+[Unit]
+Description=Every morning
+
+[Timer]
+OnCalendar=*-*-* 05:17
+Persistent=true
+
+[Install]
+WantedBy=timers.target

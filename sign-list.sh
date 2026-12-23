@@ -1,5 +1,5 @@
 #!/bin/sh
-# Signs docs/models.json after a change; --check says whether it is signed by the key that `up` trusts.
+# Signs docs/models.json after a change; --check only says whether it is signed by the key that `up` trusts.
 # The key stays out of the repo; UP_LIST_KEY says where it is.
 set -eu
 cd "$(dirname "$0")"

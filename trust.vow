@@ -1,6 +1,6 @@
 // What this build trusts: where the model list lives and the key that must have signed it.
 // These are fixed when up is built, so nothing on the machine can point it at another list.
 
-pub fn list_url() -> str { return "https://helloodokai.github.io/up/models.json"; }
+pub fn list_url() -> str { return "https://raw.githubusercontent.com/helloodokai/up/main/docs/models.json"; }
 
 pub fn list_key() -> str { return "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK9UU+WSHEhLbrRlzFdD56c2Y0GGtqwsJ/V9AzDILFkG"; }

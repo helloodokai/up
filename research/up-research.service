@@ -1,0 +1,7 @@
+[Unit]
+Description=Research better models for up
+
+[Service]
+Type=oneshot
+ExecStart=%h/up-research/research/daily.sh
+TimeoutStartSec=15min

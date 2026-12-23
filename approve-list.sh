@@ -1,5 +1,5 @@
 #!/bin/sh
-# Shows the list the daily research proposes. On a yes: signs it, merges it, and it goes online.
+# Shows the list the daily research proposes. On a yes: signs it and merges it, and every `up` can see it.
 set -eu
 cd "$(dirname "$0")"
 [ -z "$(git status --porcelain)" ] || { echo "Commit or put away your changes first."; exit 1; }
@@ -15,5 +15,6 @@ read -r answer
 [ "$answer" = y ] || { echo "Left as it was."; exit 0; }
 ./sign-list.sh
 git add docs && git commit -qm "chore(list): sign" && git push -q origin list/next
+gh pr ready list/next
 gh pr merge list/next --squash --delete-branch
 git checkout -q main && git pull -q
