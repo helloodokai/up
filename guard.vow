@@ -1,0 +1,69 @@
+// Runs beside the model for as long as it is loaded, and unloads it when other apps need the memory.
+
+import "server";
+import "system";
+
+const PEEK_EVERY_MS: i64 = 2000;
+const TIGHT: i64 = 2;              // macOS's own word for it: 1 is fine, 2 is tight, 4 is critical
+const LOOKS_TIGHT: i64 = 2;        // a single tight moment passes by itself
+const SWAP_LIMIT_MB: i64 = 1000;   // what may be pushed to disk while the model is awake
+
+struct Look { pressure: i64, swap_mb: i64, asleep: bool, }
+
+struct Watch { least_swap_mb: i64, tight_looks: i64, }
+
+// From `sysctl -n kern.memorystatus_vm_pressure_level vm.swapusage`.
+fn parse_look(answer: str, asleep: bool) -> Look
+  example parse_look("2\ntotal = 9216.00M  used = 8032.31M  free = 1183.69M  (encrypted)\n", false) == Look { pressure: 2, swap_mb: 8032, asleep: false, }
+  example parse_look("", true) == Look { pressure: 0, swap_mb: 0, asleep: true, }
+{
+    let swap = answer.split("used = ");
+    if swap.len < 2 { return Look { pressure: 0, swap_mb: 0, asleep: asleep, }; }
+    return Look { pressure: parse_i64(answer.lines()[0].trim(), 0), swap_mb: parse_i64(swap[1].split(".")[0], 0), asleep: asleep, };
+}
+
+// What to remember after a look. A sleeping model holds almost nothing, so what happens then is not its doing.
+fn after(w: Watch, now: Look) -> Watch
+  example after(Watch { least_swap_mb: 100, tight_looks: 1, }, Look { pressure: 2, swap_mb: 300, asleep: false, }) == Watch { least_swap_mb: 100, tight_looks: 2, }
+  example after(Watch { least_swap_mb: 100, tight_looks: 1, }, Look { pressure: 1, swap_mb: 50, asleep: false, }) == Watch { least_swap_mb: 50, tight_looks: 0, }
+  example after(Watch { least_swap_mb: 100, tight_looks: 1, }, Look { pressure: 4, swap_mb: 300, asleep: true, }) == Watch { least_swap_mb: 300, tight_looks: 0, }
+{
+    if now.asleep { return Watch { least_swap_mb: now.swap_mb, tight_looks: 0, }; }
+    let tight = if now.pressure >= TIGHT { w.tight_looks + 1 } else { 0 };
+    return Watch { least_swap_mb: min(w.least_swap_mb, now.swap_mb), tight_looks: tight, };
+}
+
+fn must_step_aside(w: Watch, now: Look) -> bool
+  example must_step_aside(Watch { least_swap_mb: 100, tight_looks: 2, }, Look { pressure: 2, swap_mb: 100, asleep: false, })
+  example not must_step_aside(Watch { least_swap_mb: 100, tight_looks: 1, }, Look { pressure: 2, swap_mb: 1099, asleep: false, })
+  example must_step_aside(Watch { least_swap_mb: 100, tight_looks: 0, }, Look { pressure: 1, swap_mb: 1100, asleep: false, })
+{
+    return w.tight_looks >= LOOKS_TIGHT or now.swap_mb - w.least_swap_mb >= SWAP_LIMIT_MB;
+}
+
+fn look(asleep: bool) -> Look uses Proc {
+    return parse_look(run("sysctl -n kern.memorystatus_vm_pressure_level vm.swapusage"), asleep);
+}
+
+pub fn swap_now_mb() -> i64 uses Proc { return look(true).swap_mb; }
+
+// Why up unloaded the model by itself, "" when it did not.
+pub fn stepped_aside(home: str) -> str uses Fs(read) { return try_read_file(f"{home}/aside", ""); }
+
+pub fn forget_stepping_aside(home: str) uses Fs(write) { remove_file(f"{home}/aside"); }
+
+// Watches one loaded model until it is gone. `swap_mb` is how it was before the model was loaded.
+pub fn guard(home: str, pid: i64, swap_mb: i64) uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
+    let port = read_running(home).main_port;
+    var w = Watch { least_swap_mb: swap_mb, tight_looks: 0, };
+    while alive(home, pid) and read_running(home).main_pid == pid {
+        let now = look(is_asleep(port));
+        w = after(w, now);
+        if must_step_aside(w, now) {
+            write_whole(f"{home}/aside", "Your other apps needed the memory, so the model was unloaded.");
+            stop_all(home);
+            return;
+        }
+        sleep_ms(PEEK_EVERY_MS);
+    }
+}

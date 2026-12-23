@@ -107,13 +107,24 @@ class Service(unittest.TestCase):
         self.home = Path(tempfile.mkdtemp(dir=self.work, prefix="a home "))
         self.net.files, self.net.sent, self.net.starts, self.net.rate = {}, {}, {}, 200 * MB
         self.free_memory(20)
+        self.memory_pressure(1, 100)
+
+    def tool(self, name, script):
+        path = self.home / "bin" / name
+        path.parent.mkdir(exist_ok=True)
+        fresh = path.with_suffix(".new")
+        fresh.write_text(f"#!/bin/sh\n{script}\n")
+        fresh.chmod(0o755)
+        fresh.rename(path)
+
+    def memory_pressure(self, level, swap_mb):
+        """Stands in for what macOS says of itself: 1 is fine, 2 is tight, 4 is critical."""
+        self.tool("sysctl", f"""case "$*" in *pressure*) echo {level}; echo 'total = 9000.00M  used = {swap_mb}.25M  free = 1.00M' ;;
+            *) exec /usr/sbin/sysctl "$@" ;; esac""")
 
     def free_memory(self, gigabytes):
         """Stands in for the Mac's own vm_stat, so no test depends on what else is open."""
-        tool = self.home / "bin/vm_stat"
-        tool.parent.mkdir(exist_ok=True)
-        tool.write_text(f"#!/bin/sh\necho '(page size of 1000 bytes)'\necho 'Pages free: {gigabytes}000000.'\n")
-        tool.chmod(0o755)
+        self.tool("vm_stat", f"echo '(page size of 1000 bytes)'; echo 'Pages free: {gigabytes}000000.'")
 
     def tearDown(self):
         self.run_up("stop")
@@ -277,6 +288,86 @@ class Service(unittest.TestCase):
         installed.write_text(json.dumps(kept))
         self.assertIn("memory", self.last("start")["error"])
         self.assertEqual(self.last("status")["state"], "stopped")
+
+    def test_the_model_steps_aside_when_other_apps_need_the_memory(self):
+        self.publish([self.model("good", 50)])
+        for level, swap in ((2, 100), (1, 1200)):
+            self.assertEqual(self.last("install", "--yes")["state"], "ready")
+            self.memory_pressure(level, swap)
+            self.wait_for(lambda: self.last("status")["state"] == "stopped")
+            self.assertIn("memory", self.last("status")["why"])
+            self.memory_pressure(1, 100)
+        self.assertEqual(self.last("start")["state"], "ready")
+        self.assertEqual(self.last("stop")["why"], "")
+
+    def test_a_sleeping_model_is_left_asleep(self):
+        self.publish([self.model("good", 50)])
+        self.last("install", "--yes")
+        (self.home / "asleep").touch()
+        self.memory_pressure(4, 5000)
+        time.sleep(5)
+        self.assertEqual(self.last("status")["state"], "ready")
+
+    def offer(self, speed, size=MB, old_speed=40):
+        """Installs "old", then publishes a list with "new" above it."""
+        old = self.model("old", old_speed)
+        self.publish([old])
+        self.last("install", "--yes")
+        self.assertEqual(self.last("check")["state"], "current")
+        self.publish([self.model("new", speed, size), old], issued="2026-01-02")
+        return old
+
+    def test_a_better_model_is_offered_and_waits_for_a_yes(self):
+        self.offer(60)
+        better = self.last("check")
+        self.assertEqual((better["state"], better["model"], better["replaces"], better["download_bytes"]),
+                         ("better", "new", "old", 2 * MB))
+        self.assertNotIn("new.gguf", self.net.sent)
+        self.assertEqual(self.last("later", "new")["state"], "current")
+        self.assertEqual(self.last("check")["state"], "current")
+        answers = self.home / "answers.json"
+        answers.write_text(re.sub(r'"again":"[^"]*"', '"again":"2026-01-01"', answers.read_text()))   # two weeks on
+        self.assertEqual(self.last("check")["state"], "better")
+        self.last("skip", "new")
+        self.assertEqual(self.last("check")["state"], "current")
+        self.assertNotIn("new.gguf", self.net.sent)
+
+    def test_replacing_keeps_the_old_model_working_until_the_new_one_answers(self):
+        old = self.offer(60, 12 * MB)
+        self.net.rate = 4 * MB
+        p = self.start_up("replace", "new")
+        self.wait_for(lambda: self.net.sent.get("new.gguf", 0) > MB)
+        status = self.last("status")
+        self.assertEqual((status["state"], status["model"], status["upgrade"]["model"]), ("ready", "old", "new"))
+        (self.home / "answering").touch()   # someone is waiting for the old model's answer
+        self.net.rate = 200 * MB
+        self.wait_for(lambda: (self.home / "files" / hashlib.sha256(self.net.files["new.gguf"]).hexdigest()).exists())
+        time.sleep(2)
+        self.assertEqual(self.last("status")["model"], "old")
+        (self.home / "answering").unlink()
+        ready = json.loads(p.communicate(timeout=60)[0].splitlines()[-1])
+        self.assertEqual((ready["state"], ready["model"], ready["tokens_per_sec"]), ("ready", "new", 60))
+        self.assertEqual(self.last("status"), ready)
+        self.assertFalse((self.home / "files" / old["files"][0]["sha256"]).exists())
+        self.assertEqual(self.last("check")["state"], "current")
+
+    def test_a_replacement_that_disappoints_gives_the_old_one_back(self):
+        for speed in ("broken", 9):
+            with self.subTest(speed=speed):
+                self.setUp()
+                self.offer(speed)
+                _, lines = self.run_up("replace", "new")
+                self.assertEqual(lines[-1]["state"], "failed")
+                status = self.last("status")
+                self.assertEqual((status["state"], status["model"], status["upgrade"]["state"]), ("ready", "old", "failed"))
+                self.assertFalse((self.home / "models/new").exists())
+                self.assertEqual(self.last("check")["state"], "current")   # tried here once, so not offered again
+                self.last("stop")
+
+    def test_only_an_offered_model_can_replace(self):
+        self.offer(60)
+        self.assertEqual(self.last("replace", "nonsense")["state"], "failed")
+        self.assertEqual(self.last("status")["model"], "old")
 
     def test_a_model_too_big_for_the_machine_is_passed_over(self):
         big = self.model("big", 90)

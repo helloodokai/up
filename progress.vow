@@ -15,9 +15,12 @@ pub fn failed(why: str) -> Progress
     return Progress { state: "failed", step: "", model: "", done_bytes: 0, total_bytes: 0, error: why, };
 }
 
+pub fn no_progress() -> Progress {
+    return Progress { state: "", step: "", model: "", done_bytes: 0, total_bytes: 0, error: "", };
+}
+
 pub fn read_progress(home: str) -> Progress uses Fs(read) {
-    let none = Progress { state: "", step: "", model: "", done_bytes: 0, total_bytes: 0, error: "", };
-    return from_json(try_read_file(f"{home}/progress.json", ""), none);
+    return from_json(try_read_file(f"{home}/progress.json", ""), no_progress());
 }
 
 // Keeps the news for other apps and prints it for this one.

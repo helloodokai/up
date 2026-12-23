@@ -1,10 +1,13 @@
 // up: one local model service for every app on this machine.
-//   up plan | install --yes | status | start | stop
+//   up plan | install --yes | status | start | stop | check | replace ID | later ID | skip ID
 // Every answer is JSON, one object to a line.
 
+import "better";
 import "catalog";
 import "choose";
 import "download";
+import "guard";
+import "install";
 import "list";
 import "machine";
 import "plan";
@@ -12,95 +15,21 @@ import "progress";
 import "server";
 import "system";
 
-struct Installed { setup: Setup, vision: bool, speed: f64, }
+struct Ready { state: str, base_url: str, embeddings_url: str, model: str, vision: bool, tokens_per_sec: f64, slow: bool, upgrade: Progress, }
 
-struct Ready { state: str, base_url: str, embeddings_url: str, model: str, vision: bool, tokens_per_sec: f64, slow: bool, }
+struct Quiet { state: str, downloaded_bytes: i64, why: str, }
 
-struct Quiet { state: str, downloaded_bytes: i64, }
+struct Better { state: str, model: str, name: str, vision: bool, download_bytes: i64, replaces: str, enough_disk: bool, }
 
-fn read_installed(home: str) -> Installed uses Fs(read) {
-    return from_json(try_read_file(f"{home}/installed.json", ""), Installed { setup: no_setup(), vision: false, speed: 0.0, });
-}
-
-fn ready_line(r: Running, i: Installed) -> str
-  example json_str(ready_line(Running { main_pid: 1, main_port: 81, embedding_pid: 2, embedding_port: 82, }, Installed { setup: no_setup(), vision: true, speed: 41.0, }), "base_url", "") == "http://127.0.0.1:81/v1"
+fn ready_line(r: Running, i: Installed, upgrade: Progress) -> str
+  example json_str(ready_line(Running { main_pid: 1, main_port: 81, embedding_pid: 2, embedding_port: 82, }, Installed { setup: no_setup(), vision: true, speed: 41.0, }, failed("")), "base_url", "") == "http://127.0.0.1:81/v1"
 {
     return to_json(Ready {
         state: "ready",
         base_url: f"http://127.0.0.1:{r.main_port}/v1",
         embeddings_url: f"http://127.0.0.1:{r.embedding_port}/v1",
-        model: i.setup.main.id, vision: i.vision, tokens_per_sec: i.speed, slow: is_slow(i.speed),
+        model: i.setup.main.id, vision: i.vision, tokens_per_sec: i.speed, slow: is_slow(i.speed), upgrade: upgrade,
     });
-}
-
-// --- install ---
-
-fn setup_with(c: Catalog, m: Model) -> Setup { return Setup { engine: c.engine, embedding: c.embedding, main: m, }; }
-
-// Downloads one model and runs it to see how fast it is. A problem stops the install; a model that
-// has no room or will not run is only a trial with speed 0.
-struct Outcome { problem: str, speed: f64, }
-
-fn try_model(home: str, c: Catalog, m: Model, ram_gb: i64) -> Outcome uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
-    let files = all_files(m);
-    if not room_for(home, files) { return Outcome { problem: "", speed: 0.0, }; }
-    let problem = fetch_all(home, files, "model", m.id);
-    if problem != "" { return Outcome { problem: problem, speed: 0.0, }; }
-    report(home, working("starting", m.id, 0, 0));
-    if not start_all(home, setup_with(c, m), ram_gb) { return Outcome { problem: "", speed: 0.0, }; }
-    return Outcome { problem: "", speed: measure(read_running(home).main_port), };
-}
-
-// Removes the downloads and folders of every main model but this one.
-fn tidy(home: str, c: Catalog, m: Model) uses Fs, Proc {
-    var wanted = all_files(m);
-    for f in all_files(c.embedding) { wanted.push(f); }
-    for name in list_dir(f"{home}/files") {
-        if not holds(wanted, File { url: "", bytes: 0, sha256: name, }) { remove_file(f"{home}/files/{name}"); }
-    }
-    for id in list_dir(f"{home}/models") {
-        if id != m.id and id != c.embedding.id { run(f"rm -rf {shell_quote(f"{home}/models/{id}")}"); }
-    }
-}
-
-fn settle(home: str, c: Catalog, id: str, trials: List[Trial], ram_gb: i64) -> str uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
-    let m = find_model(c, id);
-    if not both_up(home, read_running(home)) and not start_all(home, setup_with(c, m), ram_gb) { return f"{m.name} stopped working"; }
-    let vision = sees_images(read_running(home).main_port);
-    write_whole(f"{home}/installed.json", to_json(Installed { setup: setup_with(c, m), vision: vision, speed: speed_of(trials, id), }));
-    tidy(home, c, m);
-    remove_file(f"{home}/progress.json");
-    return "";
-}
-
-// "" when a model is installed and running, otherwise why not.
-fn install(home: str, c: Catalog, m: Machine) -> str uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
-    let choice = choose_for(c, m);
-    if choice.problem != "" { return choice.problem; }
-    let ladder = choice.ladder;
-    let first = basics(c);
-    if not room_for(home, first) { return "There is not enough free disk space"; }
-    let problem = fetch_all(home, first, "engine", "");
-    if problem != "" { return problem; }
-    if not unpack_engine(home, c.engine) { return "Could not unpack llama.cpp"; }
-    var trials = list(Trial);
-    while true {
-        match next_step(ladder, trials) {
-            Try(id) => {
-                let o = try_model(home, c, find_model(c, id), m.ram_gb);
-                if o.problem != "" { return o.problem; }
-                trials.push(Trial { model: id, speed: o.speed, });
-                // a model that may not be kept must not fill the memory while the next one downloads
-                if not keeps(next_step(ladder, trials), id) { stop_all(home); }
-            }
-            Keep(id) => { return settle(home, c, id, trials, m.ram_gb); }
-            NothingRuns => {
-                tidy(home, c, no_setup().main);
-                return "No model on the list fits or runs on this machine";
-            }
-        }
-    }
-    return "";
 }
 
 // Waits for the one lock on the service, passing on the news of whoever holds it.
@@ -141,11 +70,11 @@ fn start_command(home: str) uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi, Io {
         let problem = crowded(i.setup.main);
         if problem != "" { fail(problem); }
         report(home, working("starting", i.setup.main.id, 0, 0));
-        let started = start_all(home, i.setup, this_machine().ram_gb);
+        let started = begin(home, i.setup, this_machine().ram_gb);
         remove_file(f"{home}/progress.json");
         if not started { fail(f"The model would not start. See {home}/log/main.log"); }
     }
-    say(ready_line(read_running(home), i));
+    say(ready_line(read_running(home), i, no_progress()));
 }
 
 fn install_command(home: str) uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi, Io {
@@ -157,17 +86,49 @@ fn install_command(home: str) uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi, Io {
             report(home, failed(problem));
             exit(1);
         }
-        say(ready_line(read_running(home), read_installed(home)));
+        say(ready_line(read_running(home), read_installed(home), no_progress()));
         return;
     }
     start_command(home);
+}
+
+// What the list offers in place of the installed model.
+fn better_line(home: str) -> str uses Fs, Proc, Clock, Ffi, Io {
+    let i = read_installed(home).setup.main;
+    let nothing = Better { state: "current", model: "", name: "", vision: false, download_bytes: 0, replaces: i.name, enough_disk: true, };
+    if i.id == "" { fail("Nothing is installed yet"); }
+    let c = load_or_fail(home);
+    let id = better_model(home, c, this_machine(), i.id);
+    if id == "" { return to_json(nothing); }
+    let m = find_model(c, id);
+    let files = files_for(home, c, m);
+    return to_json(Better {
+        state: "better", model: id, name: m.name, vision: has_vision(m), replaces: i.name,
+        download_bytes: still_needed(home, files, list(File)), enough_disk: room_for(home, files),
+    });
+}
+
+fn answer_command(home: str, answer: str, id: str) uses Fs, Proc, Clock, Ffi, Io {
+    if answer == "later" { not_now(home, id); } else { never(home, id); }
+    remove_file(f"{home}/progress.json");
+    say(better_line(home));
+}
+
+fn replace_command(home: str, id: str) uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi, Io {
+    wait_for_turn(home);
+    let problem = replace_with(home, load_or_fail(home), this_machine(), id);
+    if problem != "" {
+        report(home, failed(problem));
+        exit(1);
+    }
+    say(status_line(home));
 }
 
 // Ends an install or start that is still going: what it has downloaded stays, for the next install.
 fn interrupt(home: str) uses Fs(read), Proc, Clock {
     let pid = parse_i64(try_read_file(f"{home}/holder", "").trim(), 0);
     let command = command_of(pid);
-    if command.ends_with(" install --yes") or command.ends_with(" start") { run(f"kill {pid}"); }
+    if command.ends_with(" install --yes") or command.ends_with(" start") or command.contains(" replace ") { run(f"kill {pid}"); }
     sleep_ms(200);
 }
 
@@ -175,21 +136,22 @@ fn stop_command(home: str) uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
     while not take_lock(f"{home}/lock") { interrupt(home); }
     end_downloads(home);
     stop_all(home);
+    forget_stepping_aside(home);
     say(status_line(home));
 }
 
 fn status_line(home: str) -> str uses Fs, Proc, Net("127.0.0.1"), Ffi {
     let p = read_progress(home);
     let busy = not take_lock(f"{home}/lock");
-    if busy and p.state != "" { return to_json(p); }
     let i = read_installed(home);
+    let r = read_running(home);
+    if i.setup.main.id != "" and both_up(home, r) { return ready_line(r, i, p); }
+    if busy and p.state != "" { return to_json(p); }
     if i.setup.main.id == "" {
         if p.state == "failed" { return to_json(p); }
-        return to_json(Quiet { state: "not_installed", downloaded_bytes: bytes_kept(home), });
+        return to_json(Quiet { state: "not_installed", downloaded_bytes: bytes_kept(home), why: stepped_aside(home), });
     }
-    let r = read_running(home);
-    if both_up(home, r) { return ready_line(r, i); }
-    return to_json(Quiet { state: "stopped", downloaded_bytes: bytes_kept(home), });
+    return to_json(Quiet { state: "stopped", downloaded_bytes: bytes_kept(home), why: stepped_aside(home), });
 }
 
 fn bytes_kept(home: str) -> i64 uses Fs(read) {
@@ -214,7 +176,11 @@ fn main() uses Io, Env, Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
     if command == "start" { start_command(home); return; }
     if command == "stop" { stop_command(home); return; }
     if command == "install" and given(2) == "--yes" { install_command(home); return; }
+    if command == "check" { say(better_line(home)); return; }
+    if command == "later" or command == "skip" { answer_command(home, command, given(2)); return; }
+    if command == "replace" { replace_command(home, given(2)); return; }
+    if command == "guard" { guard(home, parse_i64(given(2), 0), parse_i64(given(3), 0)); return; }
     if command == "install" { fail("Show the person `up plan` first, then run `up install --yes`"); }
-    eprintln("usage: up plan | install --yes | status | start | stop");
+    eprintln("usage: up plan | install --yes | status | start | stop | check | replace ID | later ID | skip ID");
     exit(2);
 }

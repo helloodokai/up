@@ -27,7 +27,7 @@ fn share_of(ram: i64) -> i64
 fn needs(m: Model) -> i64 { return size_all(all_files(m)); }
 
 // The machine's models, best first, that leave its other apps their room.
-fn usable(c: Catalog, m: Machine) -> List[str] {
+pub fn usable(c: Catalog, m: Machine) -> List[str] {
     var out = list(str);
     for id in ladder_for(c, m) {
         if needs(find_model(c, id)) <= share_of(ram_bytes(m)) { out.push(id); }
@@ -52,7 +52,7 @@ pub fn choose_for(c: Catalog, m: Machine) -> Choice uses Proc {
 }
 
 // What installing this model would still have to download, once `also` is here too.
-fn still_needed(home: str, files: List[File], also: List[File]) -> i64 uses Fs(read) {
+pub fn still_needed(home: str, files: List[File], also: List[File]) -> i64 uses Fs(read) {
     var n = 0;
     for f in files {
         if not holds(also, f) { n += f.bytes - got(home, f); }

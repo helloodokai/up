@@ -1,0 +1,154 @@
+// Getting a model onto this machine: the first one, and later a better one in its place.
+
+import "better";
+import "catalog";
+import "choose";
+import "download";
+import "guard";
+import "machine";
+import "plan";
+import "progress";
+import "server";
+import "system";
+
+pub struct Installed { setup: Setup, vision: bool, speed: f64, }
+
+pub fn read_installed(home: str) -> Installed uses Fs(read) {
+    return from_json(try_read_file(f"{home}/installed.json", ""), Installed { setup: no_setup(), vision: false, speed: 0.0, });
+}
+
+// Starts the models, and the guard that unloads them when other apps need the memory.
+pub fn begin(home: str, s: Setup, ram_gb: i64) -> bool uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
+    forget_stepping_aside(home);
+    let swap_mb = swap_now_mb();
+    if not start_all(home, s, ram_gb) { return false; }
+    run(f"UP_HOME={shell_quote(home)} nohup {shell_quote(arg(0))} guard {read_running(home).main_pid} {swap_mb} </dev/null >/dev/null 2>&1 &");
+    return true;
+}
+
+fn setup_with(c: Catalog, m: Model) -> Setup { return Setup { engine: c.engine, embedding: c.embedding, main: m, }; }
+
+// Downloads one model and runs it to see how fast it is. A problem stops the install; a model that
+// has no room or will not run is only a trial with speed 0.
+struct Outcome { problem: str, speed: f64, }
+
+fn try_model(home: str, c: Catalog, m: Model, ram_gb: i64) -> Outcome uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
+    let files = all_files(m);
+    if not room_for(home, files) { return Outcome { problem: "", speed: 0.0, }; }
+    let problem = fetch_all(home, files, "model", m.id);
+    if problem != "" { return Outcome { problem: problem, speed: 0.0, }; }
+    report(home, working("starting", m.id, 0, 0));
+    let speed = if begin(home, setup_with(c, m), ram_gb) { measure(read_running(home).main_port) } else { 0.0 };
+    return Outcome { problem: stepped_aside(home), speed: speed, };
+}
+
+// Removes the downloads and folders of every model but these.
+fn tidy(home: str, s: Setup) uses Fs, Proc {
+    var wanted = all_files(s.main);
+    for f in all_files(s.embedding) { wanted.push(f); }
+    for name in list_dir(f"{home}/files") {
+        if not holds(wanted, File { url: "", bytes: 0, sha256: name, }) { remove_file(f"{home}/files/{name}"); }
+    }
+    for id in list_dir(f"{home}/models") {
+        if id != s.main.id and id != s.embedding.id { run(f"rm -rf {shell_quote(f"{home}/models/{id}")}"); }
+    }
+}
+
+// Makes the running setup the installed one.
+fn settle(home: str, s: Setup, speed: f64) uses Fs, Proc, Net("127.0.0.1"), Ffi {
+    let vision = sees_images(read_running(home).main_port);
+    write_whole(f"{home}/installed.json", to_json(Installed { setup: s, vision: vision, speed: speed, }));
+    tidy(home, s);
+    remove_file(f"{home}/progress.json");
+}
+
+// Keeps the chosen model, and never offers the ones that were tried here and passed over.
+fn keep_choice(home: str, s: Setup, trials: List[Trial], ram_gb: i64) -> str uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
+    if not both_up(home, read_running(home)) and not begin(home, s, ram_gb) { return f"{s.main.name} stopped working"; }
+    settle(home, s, speed_of(trials, s.main.id));
+    for t in trials {
+        if t.model != s.main.id { never(home, t.model); }
+    }
+    return "";
+}
+
+// "" when a model is installed and running, otherwise why not.
+pub fn install(home: str, c: Catalog, m: Machine) -> str uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
+    let choice = choose_for(c, m);
+    if choice.problem != "" { return choice.problem; }
+    let ladder = choice.ladder;
+    let first = basics(c);
+    if not room_for(home, first) { return "There is not enough free disk space"; }
+    let problem = fetch_all(home, first, "engine", "");
+    if problem != "" { return problem; }
+    if not unpack_engine(home, c.engine) { return "Could not unpack llama.cpp"; }
+    var trials = list(Trial);
+    while true {
+        match next_step(ladder, trials) {
+            Try(id) => {
+                let o = try_model(home, c, find_model(c, id), m.ram_gb);
+                if o.problem != "" { return o.problem; }
+                trials.push(Trial { model: id, speed: o.speed, });
+                // a model that may not be kept must not fill the memory while the next one downloads
+                if not keeps(next_step(ladder, trials), id) { stop_all(home); }
+            }
+            Keep(id) => { return keep_choice(home, setup_with(c, find_model(c, id)), trials, m.ram_gb); }
+            NothingRuns => {
+                tidy(home, setup_with(c, no_setup().main));
+                return "No model on the list fits or runs on this machine";
+            }
+        }
+    }
+    return "";
+}
+
+// --- replace ---
+
+// What a better model needs: its own files, and llama.cpp when the list has moved on to another build.
+pub fn files_for(home: str, c: Catalog, m: Model) -> List[File] uses Fs(read) {
+    var files = all_files(m);
+    if not has_engine(home, c.engine) { files.push(c.engine.macos_arm64); }
+    return files;
+}
+
+// Nobody loses an answer: waits until the model is not in the middle of one.
+fn wait_until_idle(home: str) uses Fs(read), Proc, Net("127.0.0.1"), Clock {
+    while is_answering(home, read_running(home)) { sleep_ms(500); }
+}
+
+// Runs the new model in place of the old one. "" when it is as good as hoped, otherwise why not.
+fn try_in_place(home: str, new: Setup, was: Installed, ram_gb: i64) -> str uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
+    wait_until_idle(home);
+    stop_all(home);
+    let problem = crowded(new.main);
+    if problem != "" { return problem; }
+    report(home, working("starting", new.main.id, 0, 0));
+    let speed = if begin(home, new, ram_gb) { measure(read_running(home).main_port) } else { 0.0 };
+    let aside = stepped_aside(home);
+    if aside != "" { return aside; }
+    never(home, new.main.id);
+    if speed == 0.0 { return f"{new.main.name} does not run on this machine"; }
+    if is_slow(speed) and not is_slow(was.speed) { return f"{new.main.name} is too slow on this machine"; }
+    settle(home, new, speed);
+    return "";
+}
+
+// "" when the better model has taken over. Otherwise why not, with the old one running again if it was before.
+// The embedding model stays: another one would make every index an app has saved useless.
+pub fn replace_with(home: str, c: Catalog, m: Machine, id: str) -> str uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
+    let was = read_installed(home);
+    if better_model(home, c, m, was.setup.main.id) != id { return "That model is not on offer for this machine"; }
+    let was_running = both_up(home, read_running(home));
+    let new = Setup { engine: c.engine, embedding: was.setup.embedding, main: find_model(c, id), };
+    let files = files_for(home, c, new.main);
+    if not room_for(home, files) { return "There is not enough free disk space"; }
+    let problem = fetch_all(home, files, "model", id);
+    if problem != "" { return problem; }
+    if not unpack_engine(home, c.engine) { return "Could not unpack llama.cpp"; }
+    let let_down = try_in_place(home, new, was, m.ram_gb);
+    if let_down == "" { return ""; }
+    stop_all(home);
+    if put_off_for_good(home, id) { tidy(home, was.setup); }
+    if was_running { begin(home, was.setup, m.ram_gb); }
+    return let_down;
+}

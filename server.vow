@@ -19,10 +19,12 @@ fn keep_running(home: str, r: Running) uses Fs(write), Ffi { write_whole(f"{home
 
 pub fn engine_dir(home: str, e: Engine) -> str { return f"{home}/engine/{e.build}"; }
 
+pub fn has_engine(home: str, e: Engine) -> bool uses Fs(read) { return file_exists(f"{engine_dir(home, e)}/llama-server"); }
+
 // The archive holds one folder, whatever it is called; its contents become the engine's folder.
 pub fn unpack_engine(home: str, e: Engine) -> bool uses Fs(read), Proc {
     let dir = shell_quote(engine_dir(home, e));
-    if file_exists(f"{engine_dir(home, e)}/llama-server") { return true; }
+    if has_engine(home, e) { return true; }
     let archive = shell_quote(stored(home, e.macos_arm64));
     return run_status(f"rm -rf {dir} {dir}.new && mkdir -p {dir}.new && tar -xzf {archive} -C {dir}.new --strip-components 1 && mv {dir}.new {dir}") == 0;
 }
@@ -134,6 +136,18 @@ pub fn start_all(home: str, s: Setup, ram_gb: i64) -> bool uses Fs, Proc, Net("1
     return true;
 }
 
+fn props(port: i64) -> str uses Net("127.0.0.1") timeout 5 {
+    return http_request("GET", f"http://127.0.0.1:{port}/props", list(str), "").body;
+}
+
+pub fn is_asleep(port: i64) -> bool uses Net("127.0.0.1") { return json_bool(props(port), "is_sleeping", false); }
+
+// Whether the main model is in the middle of an answer. Asking a sleeping one would only wake it.
+pub fn is_answering(home: str, r: Running) -> bool uses Proc, Net("127.0.0.1") timeout 5 {
+    if not alive(home, r.main_pid) or is_asleep(r.main_port) { return false; }
+    return http_request("GET", f"http://127.0.0.1:{r.main_port}/slots", list(str), "").body.contains("\"is_processing\":true");
+}
+
 fn ask(port: i64, words: i64) -> str uses Net("127.0.0.1") timeout 90 {
     let body = f"{{\"messages\": [{{\"role\": \"user\", \"content\": \"Explain how bridges are built.\"}}], \"max_tokens\": {words}}}";
     return http_request("POST", f"http://127.0.0.1:{port}/v1/chat/completions", list_of(["Content-Type: application/json"]), body).body;
@@ -145,6 +159,4 @@ pub fn measure(port: i64) -> f64 uses Net("127.0.0.1") {
     return json_f64(ask(port, 256), "timings.predicted_per_second", 0.0);
 }
 
-pub fn sees_images(port: i64) -> bool uses Net("127.0.0.1") timeout 5 {
-    return json_bool(http_request("GET", f"http://127.0.0.1:{port}/props", list(str), "").body, "modalities.vision", false);
-}
+pub fn sees_images(port: i64) -> bool uses Net("127.0.0.1") { return json_bool(props(port), "modalities.vision", false); }

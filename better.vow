@@ -1,0 +1,67 @@
+// Whether the list now has a better model for this machine than the one installed, and what the person said.
+
+import "catalog";
+import "plan";
+import "system";
+
+const LATER_DAYS: i64 = 14;
+
+// When a model may be offered again: a date, or "never", which sorts after every date.
+struct Answer { model: str, again: str, }
+
+struct Answers { given: List[Answer], }
+
+fn read_answers(home: str) -> Answers uses Fs(read) {
+    return from_json(try_read_file(f"{home}/answers.json", ""), Answers { given: list(Answer), });
+}
+
+fn put_off(answers: Answers, model: str, today: str) -> bool
+  example put_off(Answers { given: list_of([Answer { model: "a", again: "never", }]), }, "a", "2026-12-23")
+  example put_off(Answers { given: list_of([Answer { model: "a", again: "2026-12-24", }]), }, "a", "2026-12-23")
+  example not put_off(Answers { given: list_of([Answer { model: "a", again: "2026-12-23", }]), }, "a", "2026-12-23")
+  example not put_off(Answers { given: list_of([Answer { model: "a", again: "never", }]), }, "b", "2026-12-23")
+{
+    for a in answers.given {
+        if a.model == model { return a.again > today; }
+    }
+    return false;
+}
+
+fn keep_answer(home: str, model: str, again: str) uses Fs, Ffi {
+    var given = list(Answer);
+    for a in read_answers(home).given {
+        if a.model != model { given.push(a); }
+    }
+    given.push(Answer { model: model, again: again, });
+    write_whole(f"{home}/answers.json", to_json(Answers { given: given, }));
+}
+
+// Whether it was turned down for good, by the person or by trying it here.
+pub fn put_off_for_good(home: str, model: str) -> bool uses Fs(read) { return put_off(read_answers(home), model, "9999-12-31"); }
+
+pub fn not_now(home: str, model: str) uses Fs, Clock, Ffi { keep_answer(home, model, date_add_days(today_utc(), LATER_DAYS)); }
+
+pub fn never(home: str, model: str) uses Fs, Ffi { keep_answer(home, model, "never"); }
+
+// The models above the installed one, best first. When the list no longer has it, that is all of them.
+fn above(ladder: List[str], installed: str) -> List[str]
+  example above(list_of(["a", "b", "c"]), "c") == list_of(["a", "b"])
+  example above(list_of(["a", "b"]), "a") == list(str)
+  example above(list_of(["a", "b"]), "gone") == list_of(["a", "b"])
+{
+    var out = list(str);
+    for id in ladder {
+        if id == installed { return out; }
+        out.push(id);
+    }
+    return out;
+}
+
+// The best model here that is better than the installed one and has not been turned down, "" when there is none.
+pub fn better_model(home: str, c: Catalog, m: Machine, installed: str) -> str uses Fs(read), Clock {
+    let answers = read_answers(home);
+    for id in above(usable(c, m), installed) {
+        if not put_off(answers, id, today_utc()) { return id; }
+    }
+    return "";
+}

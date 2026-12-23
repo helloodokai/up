@@ -13,16 +13,22 @@ if claim == "broken":
     sys.exit(1)
 
 
+def said(what):
+    """A test makes a file of this name in up's folder to put every model in that state."""
+    return os.path.exists(os.path.join(os.path.dirname(model), "../..", what))
+
+
 class Handler(BaseHTTPRequestHandler):
     def answer(self, body):
-        text = json.dumps(body).encode()
+        text = json.dumps(body, separators=(",", ":")).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(text)))
         self.end_headers()
         self.wfile.write(text)
 
     def do_GET(self):
-        self.answer({"status": "ok", "modalities": {"vision": "--mmproj" in args}, "pid": os.getpid()})
+        self.answer({"status": "ok", "modalities": {"vision": "--mmproj" in args}, "pid": os.getpid(),
+                     "is_sleeping": said("asleep"), "is_processing": said("answering")})
 
     def do_POST(self):
         self.rfile.read(int(self.headers["Content-Length"]))
