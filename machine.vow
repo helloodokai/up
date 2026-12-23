@@ -75,18 +75,26 @@ fn vm_figure(answer: str, name: str) -> i64
     return 0;
 }
 
-// Memory nobody uses, and files macOS only keeps in case. Its own "free percentage" is higher, as it counts
-// what it could squeeze out of other apps.
-fn parse_free_memory(answer: str) -> i64
-  example parse_free_memory("(page size of 16384 bytes)\nPages free: 2.\nFile-backed pages: 3.\n") == 81920
-  example parse_free_memory("") == 0
+// What macOS can find for a model: memory nobody uses, files it only keeps in case, and half of what apps hold,
+// since it squeezes what they are not using to less than half its size.
+fn parse_findable(answer: str) -> i64
+  example parse_findable("(page size of 16384 bytes)\nPages free: 2.\nFile-backed pages: 3.\nAnonymous pages: 4.\n") == 114688
+  example parse_findable("") == 0
 {
-    return (vm_figure(answer, "Pages free:") + vm_figure(answer, "File-backed pages:")) * vm_figure(answer, "page size of");
+    let pages = vm_figure(answer, "Pages free:") + vm_figure(answer, "File-backed pages:") + vm_figure(answer, "Anonymous pages:") / 2;
+    return pages * vm_figure(answer, "page size of");
+}
+
+// How much apps have had to fetch back from disk since the Mac started.
+pub fn swapped_in_mb(answer: str) -> i64
+  example swapped_in_mb("(page size of 16384 bytes)\nSwapins: 125000.\n") == 2048
+{
+    return vm_figure(answer, "Swapins:") * vm_figure(answer, "page size of") / 1_000_000;
 }
 
 pub fn ram_bytes(m: Machine) -> i64 { return m.ram_gb * GB; }
 
-pub fn free_memory() -> i64 uses Proc { return parse_free_memory(run("vm_stat")); }
+pub fn findable_memory() -> i64 uses Proc { return parse_findable(run("vm_stat")); }
 
 pub fn this_machine() -> Machine uses Proc {
     return parse_mac(run("sysctl -n machdep.cpu.brand_string hw.memsize"));

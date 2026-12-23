@@ -10,7 +10,6 @@ const SPARE_DISK: i64 = 5_000_000_000;   // never fill the disk past this
 const OTHER_APPS: i64 = 18_000_000_000;
 
 const WORKING_MEMORY: i64 = 500_000_000;    // beyond its files, as measured: 0.4 GB for a 15 GB model
-const IDLE_MEMORY: i64 = 1_000_000_000;     // what macOS can squeeze from idle apps; counting on 2 GB cost 1 GB of swap
 
 pub struct Option { model: str, name: str, vision: bool, download_bytes: i64, }
 
@@ -37,7 +36,7 @@ pub fn usable(c: Catalog, m: Machine) -> List[str] {
 
 // Why this model must not be loaded now, "" when it may.
 pub fn crowded(model: Model) -> str uses Proc {
-    let short = needs(model) + WORKING_MEMORY - free_memory() - IDLE_MEMORY;
+    let short = needs(model) + WORKING_MEMORY - findable_memory();
     if short <= 0 { return ""; }
     return f"Your other apps need the memory right now. Close some to free {short / 1_000_000_000 + 1} GB and try again.";
 }

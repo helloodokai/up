@@ -188,7 +188,7 @@ fn main() uses Io, Env, Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
     if command == "check" { say(better_line(home)); return; }
     if command == "later" or command == "skip" { answer_command(home, command, given(2)); return; }
     if command == "replace" { replace_command(home, given(2)); return; }
-    if command == "guard" { guard(home, parse_i64(given(2), 0), parse_i64(given(3), 0)); return; }
+    if command == "guard" { guard(home, parse_i64(given(2), 0)); return; }
     if command == "install" { fail("Show the person `up plan` first, then run `up install --yes`"); }
     eprintln("usage: up plan | install --yes | status | start | stop | check | replace ID | later ID | skip ID");
     exit(2);

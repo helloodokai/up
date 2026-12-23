@@ -20,9 +20,8 @@ pub fn read_installed(home: str) -> Installed uses Fs(read) {
 // Starts the models, and the guard that unloads them when other apps need the memory.
 pub fn begin(home: str, s: Setup, ram_gb: i64) -> bool uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
     forget_why_off(home);
-    let swap_mb = swap_now_mb();
     if not start_all(home, s, ram_gb) { return false; }
-    run(f"UP_HOME={shell_quote(home)} nohup {shell_quote(arg(0))} guard {read_running(home).main_pid} {swap_mb} </dev/null >/dev/null 2>&1 &");
+    run(f"UP_HOME={shell_quote(home)} nohup {shell_quote(arg(0))} guard {read_running(home).main_pid} </dev/null >/dev/null 2>&1 &");
     return true;
 }
 

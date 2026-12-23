@@ -1,55 +1,53 @@
 // Runs beside the model for as long as it is loaded, and unloads it when other apps need the memory.
 
+import "machine";
 import "server";
 import "system";
 
 const PEEK_EVERY_MS: i64 = 2000;
-const TIGHT: i64 = 2;              // macOS's own word for it: 1 is fine, 2 is tight, 4 is critical
-const LOOKS_TIGHT: i64 = 2;        // a single tight moment passes by itself
-const SWAP_LIMIT_MB: i64 = 1000;   // what may be pushed to disk while the model is awake
+const TIGHT: i64 = 2;                // macOS's own word for it: 1 is fine, 2 is tight, 4 is critical
+const CRITICAL: i64 = 4;
+const FETCHED_LIMIT_MB: i64 = 200;   // back from disk between two looks: apps are waiting for their own memory
+const LOOKS_STRAINED: i64 = 3;       // a moment of it passes by itself
 
-struct Look { pressure: i64, swap_mb: i64, asleep: bool, }
+// `fetched_mb` counts up from when the Mac started.
+struct Look { pressure: i64, fetched_mb: i64, asleep: bool, }
 
-struct Watch { least_swap_mb: i64, tight_looks: i64, }
+struct Watch { fetched_mb: i64, strained_looks: i64, }
 
-// From `sysctl -n kern.memorystatus_vm_pressure_level vm.swapusage`.
+// From `sysctl -n kern.memorystatus_vm_pressure_level` and then `vm_stat`.
 fn parse_look(answer: str, asleep: bool) -> Look
-  example parse_look("2\ntotal = 9216.00M  used = 8032.31M  free = 1183.69M  (encrypted)\n", false) == Look { pressure: 2, swap_mb: 8032, asleep: false, }
-  example parse_look("", true) == Look { pressure: 0, swap_mb: 0, asleep: true, }
+  example parse_look("2\n(page size of 16384 bytes)\nSwapins: 125000.\n", false) == Look { pressure: 2, fetched_mb: 2048, asleep: false, }
+  example parse_look("", true) == Look { pressure: 0, fetched_mb: 0, asleep: true, }
 {
-    let swap = answer.split("used = ");
-    if swap.len < 2 { return Look { pressure: 0, swap_mb: 0, asleep: asleep, }; }
-    return Look { pressure: parse_i64(answer.lines()[0].trim(), 0), swap_mb: parse_i64(swap[1].split(".")[0], 0), asleep: asleep, };
+    return Look { pressure: parse_i64(answer.split("\n")[0].trim(), 0), fetched_mb: swapped_in_mb(answer), asleep: asleep, };
 }
 
-// What to remember after a look. A sleeping model holds almost nothing, so what happens then is not its doing.
+// Tight alone is normal beside a big model: macOS has put away what apps were not using. It is only strain when
+// they keep needing it back.
+fn is_strained(w: Watch, now: Look) -> bool
+  example not is_strained(Watch { fetched_mb: 100, strained_looks: 0, }, Look { pressure: 2, fetched_mb: 299, asleep: false, })
+  example is_strained(Watch { fetched_mb: 100, strained_looks: 0, }, Look { pressure: 2, fetched_mb: 300, asleep: false, })
+  example not is_strained(Watch { fetched_mb: 100, strained_looks: 0, }, Look { pressure: 1, fetched_mb: 900, asleep: false, })
+  example is_strained(Watch { fetched_mb: 100, strained_looks: 0, }, Look { pressure: 4, fetched_mb: 100, asleep: false, })
+  example not is_strained(Watch { fetched_mb: 100, strained_looks: 0, }, Look { pressure: 4, fetched_mb: 900, asleep: true, })
+{
+    if now.asleep { return false; }                       // it holds almost nothing, so this is not its doing
+    return now.pressure >= CRITICAL or (now.pressure >= TIGHT and now.fetched_mb - w.fetched_mb >= FETCHED_LIMIT_MB);
+}
+
 fn after(w: Watch, now: Look) -> Watch
-  example after(Watch { least_swap_mb: 100, tight_looks: 1, }, Look { pressure: 2, swap_mb: 300, asleep: false, }) == Watch { least_swap_mb: 100, tight_looks: 2, }
-  example after(Watch { least_swap_mb: 100, tight_looks: 1, }, Look { pressure: 1, swap_mb: 50, asleep: false, }) == Watch { least_swap_mb: 50, tight_looks: 0, }
-  example after(Watch { least_swap_mb: 100, tight_looks: 1, }, Look { pressure: 4, swap_mb: 300, asleep: true, }) == Watch { least_swap_mb: 300, tight_looks: 0, }
+  example after(Watch { fetched_mb: 100, strained_looks: 1, }, Look { pressure: 4, fetched_mb: 150, asleep: false, }) == Watch { fetched_mb: 150, strained_looks: 2, }
+  example after(Watch { fetched_mb: 100, strained_looks: 2, }, Look { pressure: 2, fetched_mb: 100, asleep: false, }) == Watch { fetched_mb: 100, strained_looks: 0, }
 {
-    if now.asleep { return Watch { least_swap_mb: now.swap_mb, tight_looks: 0, }; }
-    let tight = if now.pressure >= TIGHT { w.tight_looks + 1 } else { 0 };
-    return Watch { least_swap_mb: min(w.least_swap_mb, now.swap_mb), tight_looks: tight, };
+    return Watch { fetched_mb: now.fetched_mb, strained_looks: if is_strained(w, now) { w.strained_looks + 1 } else { 0 }, };
 }
-
-fn must_step_aside(w: Watch, now: Look) -> bool
-  example must_step_aside(Watch { least_swap_mb: 100, tight_looks: 2, }, Look { pressure: 2, swap_mb: 100, asleep: false, })
-  example not must_step_aside(Watch { least_swap_mb: 100, tight_looks: 1, }, Look { pressure: 2, swap_mb: 1099, asleep: false, })
-  example must_step_aside(Watch { least_swap_mb: 100, tight_looks: 0, }, Look { pressure: 1, swap_mb: 1100, asleep: false, })
-{
-    return w.tight_looks >= LOOKS_TIGHT or now.swap_mb - w.least_swap_mb >= SWAP_LIMIT_MB;
-}
-
-fn memory_news() -> str uses Proc { return run("sysctl -n kern.memorystatus_vm_pressure_level vm.swapusage"); }
 
 // The memory first: a model that fell asleep since then is not to blame for it.
 fn look(port: i64) -> Look uses Proc, Net("127.0.0.1") {
-    let news = memory_news();
+    let news = run("sysctl -n kern.memorystatus_vm_pressure_level; vm_stat");
     return parse_look(news, is_asleep(port));
 }
-
-pub fn swap_now_mb() -> i64 uses Proc { return parse_look(memory_news(), true).swap_mb; }
 
 // Why the model is off when nobody turned it off, "" otherwise.
 pub fn why_off(home: str) -> str uses Fs(read) { return try_read_file(f"{home}/why_off", ""); }
@@ -58,14 +56,13 @@ pub fn forget_why_off(home: str) uses Fs(write) { remove_file(f"{home}/why_off")
 
 pub fn keep_why_off(home: str, why: str) uses Fs(write), Ffi { write_whole(f"{home}/why_off", why); }
 
-// Watches one loaded model until it is gone. `swap_mb` is how it was before the model was loaded.
-pub fn guard(home: str, pid: i64, swap_mb: i64) uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
+// Watches one loaded model until it is gone.
+pub fn guard(home: str, pid: i64) uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
     let port = read_running(home).main_port;
-    var w = Watch { least_swap_mb: swap_mb, tight_looks: 0, };
+    var w = Watch { fetched_mb: look(port).fetched_mb, strained_looks: 0, };
     while alive(home, pid) and read_running(home).main_pid == pid {
-        let now = look(port);
-        w = after(w, now);
-        if must_step_aside(w, now) {
+        w = after(w, look(port));
+        if w.strained_looks >= LOOKS_STRAINED {
             keep_why_off(home, "Your other apps needed the memory, so the model was unloaded.");
             stop_all(home);
             return;

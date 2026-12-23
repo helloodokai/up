@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -106,8 +107,7 @@ class Service(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(dir=self.work, prefix="a home "))
         self.net.files, self.net.sent, self.net.starts, self.net.rate = {}, {}, {}, 200 * MB
-        self.free_memory(20)
-        self.memory_pressure(1, 100)
+        self.memory(free_gb=20)
 
     def tool(self, name, script):
         path = self.home / "bin" / name
@@ -117,14 +117,13 @@ class Service(unittest.TestCase):
         fresh.chmod(0o755)
         fresh.rename(path)
 
-    def memory_pressure(self, level, swap_mb):
-        """Stands in for what macOS says of itself: 1 is fine, 2 is tight, 4 is critical."""
-        self.tool("sysctl", f"""case "$*" in *pressure*) echo {level}; echo 'total = 9000.00M  used = {swap_mb}.25M  free = 1.00M' ;;
-            *) exec /usr/sbin/sysctl "$@" ;; esac""")
-
-    def free_memory(self, gigabytes):
-        """Stands in for the Mac's own vm_stat, so no test depends on what else is open."""
-        self.tool("vm_stat", f"echo '(page size of 1000 bytes)'; echo 'Pages free: {gigabytes}000000.'")
+    def memory(self, pressure=1, free_gb=20, fetching_mb=0):
+        """Stands in for what macOS says of itself, so no test depends on what else is open. Pressure 1 is fine, 2 is
+        tight, 4 is critical; `fetching_mb` more comes back from disk each time it is asked."""
+        self.tool("sysctl", f"""case "$*" in *pressure*) echo {pressure} ;; *) exec /usr/sbin/sysctl "$@" ;; esac""")
+        count = shlex.quote(str(self.home / "fetched"))
+        self.tool("vm_stat", f"""n=$(($(cat {count} 2>/dev/null || echo 0) + {fetching_mb}000)); echo $n > {count}
+            echo '(page size of 1000 bytes)'; echo 'Pages free: {free_gb}000000.'; echo "Swapins: $n." """)
 
     def tearDown(self):
         self.run_up("stop")
@@ -274,7 +273,7 @@ class Service(unittest.TestCase):
         good = self.model("good", 50)
         size, good["files"][0]["bytes"] = good["files"][0]["bytes"], 4 * 10 ** 9
         self.publish([good])
-        self.free_memory(1)
+        self.memory(free_gb=1)
         self.assertIn("memory", self.last("plan")["error"])
         self.assertIn("memory", self.last("install", "--yes")["error"])
         self.assertNotIn("good.gguf", self.net.sent)
@@ -293,21 +292,28 @@ class Service(unittest.TestCase):
 
     def test_the_model_steps_aside_when_other_apps_need_the_memory(self):
         self.publish([self.model("good", 50)])
-        for level, swap in ((2, 100), (1, 1200)):
+        for strain in ({"pressure": 4}, {"pressure": 2, "fetching_mb": 300}):
             self.assertEqual(self.last("install", "--yes")["state"], "ready")
-            self.memory_pressure(level, swap)
+            self.memory(**strain)
             self.wait_for(lambda: self.last("status")["state"] == "stopped")
             self.assertIn("memory", self.last("status")["why"])
-            self.memory_pressure(1, 100)
+            self.memory()
         self.assertEqual(self.last("start")["state"], "ready")
         self.assertEqual(self.last("stop")["why"], "")
+
+    def test_the_model_stays_on_when_memory_is_only_tight(self):
+        self.publish([self.model("good", 50)])
+        self.last("install", "--yes")
+        self.memory(pressure=2, fetching_mb=20)
+        time.sleep(9)
+        self.assertEqual(self.last("status")["state"], "ready")
 
     def test_a_sleeping_model_is_left_asleep(self):
         self.publish([self.model("good", 50)])
         self.last("install", "--yes")
         (self.home / "asleep").touch()
-        self.memory_pressure(4, 5000)
-        time.sleep(5)
+        self.memory(pressure=4, fetching_mb=300)
+        time.sleep(9)
         status = self.last("status")
         self.assertEqual((status["state"], status["asleep"]), ("ready", True))
 

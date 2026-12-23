@@ -79,10 +79,11 @@ If the menu bar is too full to show the icon, open Up again and it comes up as a
 - **Choosing**: each model on the ladder is downloaded and timed until one reaches 30 tokens a second. If none
   does, the best that reaches 20 is kept, and failing that the fastest, marked `slow`.
 - **Other apps come first**: a model is only picked if it leaves 18 GB for macOS, Chrome and two more apps (or half
-  the memory, on smaller Macs), and only loaded if there is room for it right now without pushing them into swap.
-- **It steps aside**: while a model is loaded a small guard looks every 2 seconds, and unloads it if macOS says memory
-  is tight or 1 GB has gone to swap. After 5 minutes unused it gives its memory back by itself, and loads again
-  at the next question; the guard is still there if that turns out to be too much.
+  the memory, on smaller Macs), and only loaded if macOS can find the room by squeezing what apps are not using.
+- **It shares its memory**: ten seconds after an answer it lets go, so macOS can give that memory to other apps, and the
+  next question takes it back in under half a second. After 5 minutes unused it unloads, and loads again when asked.
+- **It steps aside**: a small guard looks every 2 seconds, and unloads the model if macOS says memory is critical or
+  apps keep having to fetch their own memory back from disk.
 - **Better models**: `check` reads the signed list and offers the best one above the one installed. Nothing downloads
   before a yes. The swap waits for a quiet moment, and a new model that is slow or broken gives the old one back.
 - **It cleans up**: the old model goes once the new one has answered, and `check` clears away half-finished downloads

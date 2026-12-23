@@ -7,6 +7,10 @@ import "system";
 const LOAD_LIMIT_MS: i64 = 300_000;
 const SMALL_RAM_GB: i64 = 8;
 
+// How long after an answer the model holds on to its memory. After that macOS may give it to other apps, and the
+// next question takes it back in under half a second. llama.cpp's own default is three minutes.
+const HOLD_SECONDS: i64 = 10;
+
 pub struct Running { main_pid: i64, main_port: i64, embedding_pid: i64, embedding_port: i64, }
 
 pub fn nothing_running() -> Running { return Running { main_pid: 0, main_port: 0, embedding_pid: 0, embedding_port: 0, }; }
@@ -80,7 +84,7 @@ fn launch(home: str, e: Engine, args: str, log: str) -> i64 uses Fs(write), Proc
     make_dir(f"{home}/log");
     let program = shell_quote(f"{engine_dir(home, e)}/llama-server");
     let out = shell_quote(f"{home}/log/{log}.log");
-    return parse_i64(run(f"nohup {program} {args} </dev/null >{out} 2>&1 & echo $!").trim(), 0);
+    return parse_i64(run(f"GGML_METAL_RESIDENCY_KEEP_ALIVE_S={HOLD_SECONDS} nohup {program} {args} </dev/null >{out} 2>&1 & echo $!").trim(), 0);
 }
 
 pub fn alive(home: str, pid: i64) -> bool uses Proc { return command_of(pid).contains(f"{home}/engine/"); }
