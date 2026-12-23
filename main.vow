@@ -15,20 +15,21 @@ import "progress";
 import "server";
 import "system";
 
-struct Ready { state: str, base_url: str, embeddings_url: str, model: str, vision: bool, tokens_per_sec: f64, slow: bool, upgrade: Progress, }
+struct Ready { state: str, base_url: str, embeddings_url: str, model: str, name: str, vision: bool, tokens_per_sec: f64, slow: bool, asleep: bool, upgrade: Progress, }
 
-struct Quiet { state: str, downloaded_bytes: i64, why: str, }
+struct Quiet { state: str, name: str, downloaded_bytes: i64, why: str, }
 
 struct Better { state: str, model: str, name: str, vision: bool, download_bytes: i64, replaces: str, enough_disk: bool, }
 
-fn ready_line(r: Running, i: Installed, upgrade: Progress) -> str
-  example json_str(ready_line(Running { main_pid: 1, main_port: 81, embedding_pid: 2, embedding_port: 82, }, Installed { setup: no_setup(), vision: true, speed: 41.0, }, failed("")), "base_url", "") == "http://127.0.0.1:81/v1"
+fn ready_line(r: Running, i: Installed, upgrade: Progress, asleep: bool) -> str
+  example json_str(ready_line(Running { main_pid: 1, main_port: 81, embedding_pid: 2, embedding_port: 82, }, Installed { setup: no_setup(), vision: true, speed: 41.0, }, failed(""), false), "base_url", "") == "http://127.0.0.1:81/v1"
 {
     return to_json(Ready {
         state: "ready",
         base_url: f"http://127.0.0.1:{r.main_port}/v1",
         embeddings_url: f"http://127.0.0.1:{r.embedding_port}/v1",
-        model: i.setup.main.id, vision: i.vision, tokens_per_sec: i.speed, slow: is_slow(i.speed), upgrade: upgrade,
+        model: i.setup.main.id, name: i.setup.main.name, vision: i.vision,
+        tokens_per_sec: i.speed, slow: is_slow(i.speed), asleep: asleep, upgrade: upgrade,
     });
 }
 
@@ -62,19 +63,25 @@ fn plan_command(home: str) uses Fs, Proc, Ffi, Io {
     say(to_json(make_plan(home, c, choice.ladder)));
 }
 
+// An installed model that will not start is off, not failed: `status` keeps the reason for the screen.
+fn stay_off(home: str, why: str) uses Fs(write), Ffi, Io {
+    keep_why_off(home, why);
+    fail(why);
+}
+
 fn start_command(home: str) uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi, Io {
     wait_for_turn(home);
     let i = read_installed(home);
     if i.setup.main.id == "" { fail("Nothing is installed yet"); }
     if not both_up(home, read_running(home)) {
         let problem = crowded(i.setup.main);
-        if problem != "" { fail(problem); }
+        if problem != "" { stay_off(home, problem); }
         report(home, working("starting", i.setup.main.id, 0, 0));
         let started = begin(home, i.setup, this_machine().ram_gb);
         remove_file(f"{home}/progress.json");
-        if not started { fail(f"The model would not start. See {home}/log/main.log"); }
+        if not started { stay_off(home, f"The model would not start. See {home}/log/main.log"); }
     }
-    say(ready_line(read_running(home), i, no_progress()));
+    say(ready_line(read_running(home), i, no_progress(), false));
 }
 
 fn install_command(home: str) uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi, Io {
@@ -86,7 +93,7 @@ fn install_command(home: str) uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi, Io {
             report(home, failed(problem));
             exit(1);
         }
-        say(ready_line(read_running(home), read_installed(home), no_progress()));
+        say(ready_line(read_running(home), read_installed(home), no_progress(), false));
         return;
     }
     start_command(home);
@@ -116,6 +123,7 @@ fn answer_command(home: str, answer: str, id: str) uses Fs, Proc, Clock, Ffi, Io
 
 fn replace_command(home: str, id: str) uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi, Io {
     wait_for_turn(home);
+    remove_file(f"{home}/progress.json");
     let problem = replace_with(home, load_or_fail(home), this_machine(), id);
     if problem != "" {
         report(home, failed(problem));
@@ -136,7 +144,7 @@ fn stop_command(home: str) uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
     while not take_lock(f"{home}/lock") { interrupt(home); }
     end_downloads(home);
     stop_all(home);
-    forget_stepping_aside(home);
+    forget_why_off(home);
     say(status_line(home));
 }
 
@@ -145,13 +153,13 @@ fn status_line(home: str) -> str uses Fs, Proc, Net("127.0.0.1"), Ffi {
     let busy = not take_lock(f"{home}/lock");
     let i = read_installed(home);
     let r = read_running(home);
-    if i.setup.main.id != "" and both_up(home, r) { return ready_line(r, i, p); }
+    if i.setup.main.id != "" and both_up(home, r) { return ready_line(r, i, p, is_asleep(r.main_port)); }
     if busy and p.state != "" { return to_json(p); }
     if i.setup.main.id == "" {
         if p.state == "failed" { return to_json(p); }
-        return to_json(Quiet { state: "not_installed", downloaded_bytes: bytes_kept(home), why: stepped_aside(home), });
+        return to_json(Quiet { state: "not_installed", downloaded_bytes: bytes_kept(home), name: i.setup.main.name, why: why_off(home), });
     }
-    return to_json(Quiet { state: "stopped", downloaded_bytes: bytes_kept(home), why: stepped_aside(home), });
+    return to_json(Quiet { state: "stopped", downloaded_bytes: bytes_kept(home), name: i.setup.main.name, why: why_off(home), });
 }
 
 fn bytes_kept(home: str) -> i64 uses Fs(read) {

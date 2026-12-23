@@ -4,10 +4,11 @@
 //   <up-button></up-button>      a small button that shows the state and opens the screen
 //   <up-panel></up-panel>        the screen itself, to place in a page
 //
-//   element.bridge = { plan, status, install, start, stop }
+//   element.bridge = { plan, status, install, start, stop, check, replace, later, skip }
 //
 // Each bridge function runs `up` with that word and gives back its last line, as text or as an object.
-// `install` and `start` should not wait for it to finish: the screen asks `status` for the news.
+// `replace`, `later` and `skip` are given the id of a model, to pass on. `install`, `start` and `replace`
+// should not wait for `up` to finish: the screen asks `status` for the news.
 // Black on white, or white on black where the system is dark, with one lime section. To change that set
 // --up-ground, --up-ink, --up-soft and --up-accent. The font is the page's own.
 // The element sends "up-ready" with the status, base_url included, each time the model becomes ready.
@@ -15,6 +16,8 @@
   const GB = 1e9;
   const WORDS_PER_TOKEN = 0.75;
   const BUSY = new Set(["downloading", "starting"]);
+  const DAY = 24 * 60 * 60 * 1000;
+  const PAUSE = [{ text: "Pause", act: "stop" }], TURN_OFF = { text: "Turn off", act: "stop" };
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
   // --- words ---
@@ -31,31 +34,54 @@
   const wordsPerSecond = (s) => Math.max(1, Math.round(s.tokens_per_sec * WORDS_PER_TOKEN));
 
   // A person needs to know what to do; the exact error stays one hover away.
-  const friendly = (error) => /^Could not (download|get)/.test(error) ? "The download stopped. Check the internet and try again." : error;
+  const friendly = (error) => /^Could not (download|get)/.test(error) ? "The download stopped. Check the internet and try again."
+    : error.replace(/ \([^)]*-bit\)/g, "");
+
+  // What is new under a model that is on: a better one on offer or on its way, or nothing.
+  function news(s, offer, secondsLeft) {
+    const up = s.upgrade || {};
+    if (BUSY.has(up.state)) {
+      const part = up.step === "model" && up.total_bytes ? `${Math.floor(100 * up.done_bytes / up.total_bytes)}%` : "";
+      return { foot: [`Getting a better model${part && `: ${part}`}`, part && timeLeft(secondsLeft)].filter(Boolean).join(" · "), quiets: [TURN_OFF] };
+    }
+    const trouble = up.state === "failed" ? `${friendly(up.error)}${/[.!]$/.test(friendly(up.error)) ? "" : "."} ` : "";
+    if (offer?.state !== "better") return trouble && { foot: `${trouble}You still have ${plain(s.name)}.`, quiets: [TURN_OFF] };
+    const size = `${gb(offer.download_bytes)} to download`;
+    return {
+      foot: trouble || `A better model is out: ${plain(offer.name)}, ${size}${offer.enough_disk ? ". This one stays on until it is ready." : ", but the disk is too full."}`,
+      button: offer.enough_disk && (trouble ? "Try again" : "Get it"), act: "replace",
+      quiets: [{ text: "Not now", act: "later" }, { text: "Skip this one", act: "skip" }, TURN_OFF],
+    };
+  }
+
+  // A model that is on. A resting one has given its memory back, and loads again at the next question.
+  function on(s, here, more) {
+    const name = plain(s.name || "The model");
+    const now = s.asleep ? { tone: "rest", big: "Resting", line: "Its memory is free. It wakes when an app asks." }
+      : { tone: "ready", rate: s.tokens_per_sec, big: String(wordsPerSecond(s)), line: "words a second" };
+    const foot = s.slow ? `${name} is the best that runs on ${here}, but it will feel slow.` : `${name} is on, for every app on ${here}.`;
+    return { fill: 1, foot, quiets: [TURN_OFF], ...now, ...more };
+  }
 
   // What the screen says for a status. `fill` is how much of the ring is drawn; `act` is what the button does.
-  function view(s, plan, secondsLeft) {
+  function view(s, plan, secondsLeft, offer) {
     const here = plan?.machine?.apple === false ? "this computer" : "this Mac";
     const name = plan?.choice ? plain(plan.choice.name) : "The model";
     if (s.state === "downloading") {
       const part = s.total_bytes ? s.done_bytes / s.total_bytes : 0;
       if (s.step === "checking") return { tone: "busy", fill: part, big: "Checking", line: "Making sure every byte is right" };
-      if (s.step === "engine") return { tone: "busy", fill: 0, big: "Setting up", line: "Getting the small parts first", quiet: "Pause", quietAct: "stop" };
+      if (s.step === "engine") return { tone: "busy", fill: 0, big: "Setting up", line: "Getting the small parts first", quiets: PAUSE };
       return {
         tone: "busy", fill: part, big: `${Math.floor(part * 100)}%`,
         line: [`${gb(s.done_bytes)} of ${gb(s.total_bytes)}`, timeLeft(secondsLeft)].filter(Boolean).join(" · "),
-        foot: "You can close this. It carries on by itself.", quiet: "Pause", quietAct: "stop",
+        foot: "You can close this. It carries on by itself.", quiets: PAUSE,
       };
     }
     if (s.state === "starting") return { tone: "think", fill: 1, big: "Waking up", line: `Seeing how fast it runs on ${here}` };
-    if (s.state === "ready") {
-      return {
-        tone: "ready", fill: 1, rate: s.tokens_per_sec, big: String(wordsPerSecond(s)), line: "words a second",
-        foot: s.slow ? `This is the best that runs on ${here}, but it will feel slow.` : `Ready for every app on ${here}. It hands back its memory when nothing is using it.`,
-        quiet: "Turn off", quietAct: "stop",
-      };
+    if (s.state === "ready") return on(s, here, news(s, offer, secondsLeft));
+    if (s.state === "stopped") {
+      return { tone: "off", fill: 1, big: "Off", line: s.why || "Turn it on when you need it", foot: s.name && plain(s.name), button: "Turn on", act: "start" };
     }
-    if (s.state === "stopped") return { tone: "off", fill: 1, big: "Off", line: "Turn it on when you need it", button: "Turn on", act: "start" };
     if (s.state === "failed") return { tone: "warn", fill: 0, big: "Not yet", line: friendly(s.error), detail: s.error, button: "Try again", act: "install" };
     if (!plan) return { tone: "think", fill: 0, big: "", line: `Looking at ${here}` };
     if (plan.state === "failed") return { tone: "warn", fill: 0, big: "Not yet", line: friendly(plan.error), detail: plan.error, button: "Try again", act: "plan" };
@@ -189,37 +215,41 @@
       let status = this.status;
       try {
         status = read(await this.bridge.status());
-        if (!this.plan) this.getPlan();
+        if (status.state === "ready") this.getOffer(status); else if (!this.plan) this.getPlan();
       } catch (e) {
         status = { state: "failed", error: `up did not answer: ${e.message || e}` };
       }
       if (turn !== this.turn) return;
       this.take(status);
-      if (this.users > 0) this.timer = setTimeout(() => this.look(), BUSY.has(status.state) || this.expecting ? 600 : 4000);
+      if (this.users > 0) this.timer = setTimeout(() => this.look(), BUSY.has(this.work.state) || this.expecting ? 600 : 4000);
     }
 
     take(status) {
-      const was = this.status?.state;
+      const was = this.status;
       this.status = status;
-      if (status.state === "downloading" && status.step === "model") {
+      const work = this.work;
+      if (work.state === "downloading" && work.step === "model") {
         const now = performance.now();
-        this.seen = this.seen.filter((s) => now - s.at < 20000 && s.done <= status.done_bytes);
-        this.seen.push({ at: now, done: status.done_bytes });
+        this.seen = this.seen.filter((s) => now - s.at < 20000 && s.done <= work.done_bytes);
+        this.seen.push({ at: now, done: work.done_bytes });
       } else {
         this.seen = [];
       }
-      if (this.expecting && BUSY.has(status.state)) this.expecting = false;
+      if (this.expecting && BUSY.has(work.state)) this.expecting = false;
       this.dispatchEvent(new Event("change"));
-      if (status.state === "ready" && was !== "ready") this.dispatchEvent(new Event("ready"));
+      if (status.state === "ready" && (was?.state !== "ready" || was.base_url !== status.base_url)) this.dispatchEvent(new Event("ready"));
     }
+
+    // The download or start to follow: a better model's, while the one there is stays on.
+    get work() { return this.status.upgrade?.state ? this.status.upgrade : this.status; }
 
     get secondsLeft() {
       const first = this.seen[0], last = this.seen[this.seen.length - 1];
       if (this.seen.length < 4 || last.done <= first.done) return Infinity;
-      return (this.status.total_bytes - last.done) / ((last.done - first.done) / ((last.at - first.at) / 1000));
+      return (this.work.total_bytes - last.done) / ((last.done - first.done) / ((last.at - first.at) / 1000));
     }
 
-    get view() { return view(this.status || { state: "" }, this.plan, this.secondsLeft); }
+    get view() { return view(this.status || { state: "" }, this.plan, this.secondsLeft, this.offer); }
 
     async getPlan() {
       if (this.planning) return;
@@ -229,7 +259,30 @@
       this.dispatchEvent(new Event("change"));
     }
 
+    // Asked once a day, and again when a replacement ends. No answer, such as when offline, is no offer.
+    async getOffer(status) {
+      const upgrade = status.upgrade?.state || "";
+      if (BUSY.has(upgrade) || (this.asked && Date.now() - this.asked < DAY && this.after === upgrade)) return;
+      this.asked = Date.now();
+      this.after = upgrade;
+      try { this.offer = read(await this.bridge.check()); } catch { this.offer = null; }
+      this.dispatchEvent(new Event("change"));
+    }
+
+    // The answer to an offer. The model there is stays on whatever it is.
+    async answer(what) {
+      const { model } = this.offer;
+      this.offer = null;
+      this.after = null;
+      this.expecting = what === "replace";
+      setTimeout(() => { this.expecting = false; }, 8000);
+      this.dispatchEvent(new Event("change"));
+      try { await this.bridge[what](model); } catch (e) { this.take({ ...this.status, upgrade: { state: "failed", error: String(e.message || e) } }); }
+      this.look();
+    }
+
     async act(what) {
+      if (["replace", "later", "skip"].includes(what)) return this.answer(what);
       if (what === "plan") { this.plan = null; this.dispatchEvent(new Event("change")); return this.getPlan(); }
       if (what === "stop") { this.plan = null; }          // what is left to download has changed
       else {
@@ -306,17 +359,20 @@
           transition: transform 160ms cubic-bezier(.22, 1, .36, 1), opacity 160ms; }
         .go:hover { opacity: .86; } .go:active { transform: scale(.97); }
         .foot { color: var(--own-soft); max-width: 40ch; margin: 0; text-wrap: balance; }
+        .quiets { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
         .quiet { color: var(--own-soft); padding: 4px 10px; border-radius: 6px; } .quiet:hover { color: var(--own-ink); }
+        .quiet:only-child { color: var(--own-ink); font-weight: 600; font-size: 14px; padding: 9px 25px; border-radius: 999px;
+          box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--own-ink) 30%, transparent); }
+        .quiet:only-child:hover { box-shadow: inset 0 0 0 1px var(--own-ink); }
         [hidden] { display: none; }
       </style>
       <div class="mark"><canvas aria-hidden="true"></canvas>
         <div class="words" role="status"><div class="big"></div><div class="line"></div></div></div>
-      <div class="below"><button class="go"></button><p class="foot"></p><button class="quiet"></button></div>`;
+      <div class="below"><button class="go"></button><p class="foot"></p><div class="quiets"></div></div>`;
       const find = (name) => root.querySelector(`.${name}`);
-      this.parts = { big: find("big"), line: find("line"), go: find("go"), foot: find("foot"), quiet: find("quiet") };
+      this.parts = { big: find("big"), line: find("line"), go: find("go"), foot: find("foot"), quiets: find("quiets") };
       this.mark = new Mark(root.querySelector("canvas"));
       this.parts.go.onclick = () => this.watch.act(this.shown.act);
-      this.parts.quiet.onclick = () => this.watch.act(this.shown.quietAct);
       this.sight = new IntersectionObserver(([e]) => e.isIntersecting ? this.mark.start() : this.mark.stop());
     }
 
@@ -324,15 +380,27 @@
     disconnectedCallback() { super.disconnectedCallback(); this.sight.disconnect(); this.mark.stop(); }
 
     paint(v) {
-      const { big, line, go, foot, quiet } = this.parts;
+      const { big, line, go, foot, quiets } = this.parts;
       this.shown = v;
       this.setAttribute("tone", v.tone);
       const put = (part, text) => { part.hidden = !text; if (part.textContent !== (text || "")) part.textContent = text || ""; };
-      put(big, v.big); put(line, v.line); put(go, v.button); put(foot, v.foot); put(quiet, v.quiet);
+      put(big, v.big); put(line, v.line); put(go, v.button); put(foot, v.foot); this.offerQuiets(quiets, v.quiets || []);
       line.title = v.detail || "";
       big.classList.toggle("name", v.act === "install" && v.tone === "rest");
       big.classList.toggle("count", Boolean(v.rate));
       this.mark.show(v);
+    }
+
+    // The small buttons, made again only when they change, so one never moves under a finger.
+    offerQuiets(row, quiets) {
+      const words = quiets.map((q) => q.text).join();
+      if (row.dataset.words === words) return;
+      row.dataset.words = words;
+      row.replaceChildren(...quiets.map(({ text, act }) => {
+        const button = Object.assign(document.createElement("button"), { className: "quiet", textContent: text });
+        button.onclick = () => this.watch.act(act);
+        return button;
+      }));
     }
   }
 
@@ -388,7 +456,7 @@
     paint(v) {
       const s = this.watch.status?.state || "";
       this.setAttribute("tone", v.tone);
-      this.label.textContent = s === "ready" ? "Local model on" : s === "stopped" ? "Local model off"
+      this.label.textContent = s === "ready" ? (this.watch.offer?.state === "better" ? "Better model out" : "Local model on") : s === "stopped" ? "Local model off"
         : BUSY.has(s) ? `Local model · ${v.big.toLowerCase()}` : "Get a local model";
       this.progress.style.strokeDashoffset = 100 - 100 * (s === "stopped" ? 0 : v.fill);
       this.arc.style.transform = `rotate(${(v.fill % 1) * 360}deg)`;

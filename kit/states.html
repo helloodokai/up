@@ -13,25 +13,34 @@
   const plan = (more) => ({ machine: { chip: "Apple M3 Max", apple: true, ram_gb: 36 }, free_bytes: 89e9, enough_disk: true, fallbacks: [],
     choice: { model: "qwen4-35b-q4", name: "Qwen4 35B (4-bit)", vision: true, download_bytes: 36.7e9 }, ...more });
   const model = (done) => ({ state: "downloading", step: "model", model: "qwen4-35b-q4", done_bytes: done, total_bytes: 36.08e9 });
+  const ready = { state: "ready", model: "gemma4-26b-q4", name: "Gemma 4 26B (4-bit)", vision: true, tokens_per_sec: 74, slow: false };
+  const better = { state: "better", model: "qwen4-35b-q4", name: "Qwen4 35B (4-bit)", vision: true, download_bytes: 22e9, replaces: ready.name, enough_disk: true };
   const STATES = {
     offer: [{ state: "not_installed", downloaded_bytes: 0 }, plan()],
     paused: [{ state: "not_installed", downloaded_bytes: 14e9 }, plan({ choice: { ...plan().choice, download_bytes: 22e9 } })],
     downloading: [(t) => model(22.1e9 + t * 71e6), plan()],
     checking: [{ state: "downloading", step: "checking", done_bytes: 1, total_bytes: 1 }, plan()],
     starting: [{ state: "starting", step: "starting" }, plan()],
-    ready: [{ state: "ready", model: "qwen4-35b-q4", vision: true, tokens_per_sec: 52, slow: false }, plan()],
-    slow: [{ state: "ready", model: "gemma4-e2b-q4", vision: true, tokens_per_sec: 11, slow: true }, plan()],
-    stopped: [{ state: "stopped" }, plan()],
+    resting: [{ ...ready, asleep: true }, plan()],
+    better: [ready, plan(), better],
+    toofull: [ready, plan(), { ...better, enough_disk: false }],
+    upgrading: [(t) => ({ ...ready, upgrade: model(12e9 + t * 71e6) }), plan()],
+    letdown: [{ ...ready, upgrade: { state: "failed", error: "Qwen4 35B (4-bit) is too slow on this machine" } }, plan()],
+    aside: [{ state: "stopped", name: ready.name, why: "Your other apps needed the memory, so the model was unloaded." }, plan()],
+    ready: [ready, plan()],
+    slow: [{ state: "ready", model: "gemma4-e2b-q4", name: "Gemma 4 E2B (4-bit)", vision: true, tokens_per_sec: 11, slow: true }, plan()],
+    stopped: [{ state: "stopped", name: ready.name }, plan()],
     full: [{ state: "not_installed", downloaded_bytes: 0 }, plan({ free_bytes: 21e9, enough_disk: false })],
     failed: [{ state: "failed", error: "Could not download Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf: curl: (6) Could not resolve host: huggingface.co" }, plan()],
     crowded: [{ state: "not_installed", downloaded_bytes: 0 }, { state: "failed", error: "No local model would leave enough memory for your other apps right now." }],
     looking: [{ state: "not_installed" }, null],
   };
   const began = performance.now();
-  const pretend = ([status, plan]) => ({
+  const pretend = ([status, plan, offer = { state: "current" }]) => ({
     status: async () => typeof status === "function" ? status((performance.now() - began) / 1000) : status,
     plan: () => plan ? Promise.resolve(plan) : new Promise(() => {}),
     install: async () => {}, start: async () => {}, stop: async () => {},
+    check: async () => offer, replace: async () => {}, later: async () => {}, skip: async () => {},
   });
   const params = new URLSearchParams(location.search), one = params.get("state"), main = document.querySelector("main");
   main.classList.toggle("one", Boolean(one));

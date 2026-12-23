@@ -41,26 +41,32 @@ fn must_step_aside(w: Watch, now: Look) -> bool
     return w.tight_looks >= LOOKS_TIGHT or now.swap_mb - w.least_swap_mb >= SWAP_LIMIT_MB;
 }
 
-fn look(asleep: bool) -> Look uses Proc {
-    return parse_look(run("sysctl -n kern.memorystatus_vm_pressure_level vm.swapusage"), asleep);
+fn memory_news() -> str uses Proc { return run("sysctl -n kern.memorystatus_vm_pressure_level vm.swapusage"); }
+
+// The memory first: a model that fell asleep since then is not to blame for it.
+fn look(port: i64) -> Look uses Proc, Net("127.0.0.1") {
+    let news = memory_news();
+    return parse_look(news, is_asleep(port));
 }
 
-pub fn swap_now_mb() -> i64 uses Proc { return look(true).swap_mb; }
+pub fn swap_now_mb() -> i64 uses Proc { return parse_look(memory_news(), true).swap_mb; }
 
-// Why up unloaded the model by itself, "" when it did not.
-pub fn stepped_aside(home: str) -> str uses Fs(read) { return try_read_file(f"{home}/aside", ""); }
+// Why the model is off when nobody turned it off, "" otherwise.
+pub fn why_off(home: str) -> str uses Fs(read) { return try_read_file(f"{home}/why_off", ""); }
 
-pub fn forget_stepping_aside(home: str) uses Fs(write) { remove_file(f"{home}/aside"); }
+pub fn forget_why_off(home: str) uses Fs(write) { remove_file(f"{home}/why_off"); }
+
+pub fn keep_why_off(home: str, why: str) uses Fs(write), Ffi { write_whole(f"{home}/why_off", why); }
 
 // Watches one loaded model until it is gone. `swap_mb` is how it was before the model was loaded.
 pub fn guard(home: str, pid: i64, swap_mb: i64) uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
     let port = read_running(home).main_port;
     var w = Watch { least_swap_mb: swap_mb, tight_looks: 0, };
     while alive(home, pid) and read_running(home).main_pid == pid {
-        let now = look(is_asleep(port));
+        let now = look(port);
         w = after(w, now);
         if must_step_aside(w, now) {
-            write_whole(f"{home}/aside", "Your other apps needed the memory, so the model was unloaded.");
+            keep_why_off(home, "Your other apps needed the memory, so the model was unloaded.");
             stop_all(home);
             return;
         }

@@ -19,7 +19,7 @@ pub fn read_installed(home: str) -> Installed uses Fs(read) {
 
 // Starts the models, and the guard that unloads them when other apps need the memory.
 pub fn begin(home: str, s: Setup, ram_gb: i64) -> bool uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
-    forget_stepping_aside(home);
+    forget_why_off(home);
     let swap_mb = swap_now_mb();
     if not start_all(home, s, ram_gb) { return false; }
     run(f"UP_HOME={shell_quote(home)} nohup {shell_quote(arg(0))} guard {read_running(home).main_pid} {swap_mb} </dev/null >/dev/null 2>&1 &");
@@ -39,7 +39,7 @@ fn try_model(home: str, c: Catalog, m: Model, ram_gb: i64) -> Outcome uses Fs, P
     if problem != "" { return Outcome { problem: problem, speed: 0.0, }; }
     report(home, working("starting", m.id, 0, 0));
     let speed = if begin(home, setup_with(c, m), ram_gb) { measure(read_running(home).main_port) } else { 0.0 };
-    return Outcome { problem: stepped_aside(home), speed: speed, };
+    return Outcome { problem: why_off(home), speed: speed, };
 }
 
 // Removes the downloads and folders of every model but these.
@@ -124,7 +124,7 @@ fn try_in_place(home: str, new: Setup, was: Installed, ram_gb: i64) -> str uses 
     if problem != "" { return problem; }
     report(home, working("starting", new.main.id, 0, 0));
     let speed = if begin(home, new, ram_gb) { measure(read_running(home).main_port) } else { 0.0 };
-    let aside = stepped_aside(home);
+    let aside = why_off(home);
     if aside != "" { return aside; }
     never(home, new.main.id);
     if speed == 0.0 { return f"{new.main.name} does not run on this machine"; }

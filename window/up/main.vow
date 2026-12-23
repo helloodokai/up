@@ -16,7 +16,7 @@ fn folder_of(path: str) -> str
     return out;
 }
 
-fn ask(word: str) -> str uses Env, Proc { return run(f"{shell_quote(up_program())} {word}"); }
+fn ask(words: str) -> str uses Env, Proc { return run(f"{shell_quote(up_program())} {words}"); }
 
 // Runs on by itself, so closing the window does not stop a download.
 fn send_off(words: str) uses Env, Proc {
@@ -32,3 +32,11 @@ pub fn stop() -> str uses Env, Proc { return ask("stop"); }
 pub fn install() uses Env, Proc { send_off("install --yes"); }
 
 pub fn start() uses Env, Proc { send_off("start"); }
+
+pub fn check() -> str uses Env, Proc { return ask("check"); }
+
+pub fn replace_with(model: str) uses Env, Proc { send_off(f"replace {shell_quote(model)}"); }
+
+pub fn later(model: str) -> str uses Env, Proc { return ask(f"later {shell_quote(model)}"); }
+
+pub fn skip(model: str) -> str uses Env, Proc { return ask(f"skip {shell_quote(model)}"); }

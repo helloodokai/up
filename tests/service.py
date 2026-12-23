@@ -287,7 +287,9 @@ class Service(unittest.TestCase):
         kept["setup"]["main"]["files"][0]["bytes"] = 4 * 10 ** 9
         installed.write_text(json.dumps(kept))
         self.assertIn("memory", self.last("start")["error"])
-        self.assertEqual(self.last("status")["state"], "stopped")
+        status = self.last("status")
+        self.assertEqual((status["state"], status["name"]), ("stopped", kept["setup"]["main"]["name"]))
+        self.assertIn("memory", status["why"])
 
     def test_the_model_steps_aside_when_other_apps_need_the_memory(self):
         self.publish([self.model("good", 50)])
@@ -306,7 +308,8 @@ class Service(unittest.TestCase):
         (self.home / "asleep").touch()
         self.memory_pressure(4, 5000)
         time.sleep(5)
-        self.assertEqual(self.last("status")["state"], "ready")
+        status = self.last("status")
+        self.assertEqual((status["state"], status["asleep"]), ("ready", True))
 
     def offer(self, speed, size=MB, old_speed=40):
         """Installs "old", then publishes a list with "new" above it."""
