@@ -1,0 +1,50 @@
+// Getting the model list and checking who signed it. The last good list is kept for when there is no network.
+
+import "catalog";
+import "system";
+import "trust";
+
+// problem is "" when the list can be used.
+pub struct Loaded { problem: str, catalog: Catalog, }
+
+fn signed(dir: str, name: str) -> bool uses Fs, Proc {
+    if not file_exists(f"{dir}/{name}") { return false; }
+    write_file(f"{dir}/signers", f"up {list_key()}\n");
+    let file = shell_quote(f"{dir}/{name}");
+    let signers = shell_quote(f"{dir}/signers");
+    return run_status(f"ssh-keygen -Y verify -f {signers} -I up -n up-list -s {file}.sig <{file} >/dev/null 2>&1") == 0;
+}
+
+fn download_to(url: str, path: str) -> bool uses Proc {
+    return run_status(f"curl -fsSL --max-time 20 -o {shell_quote(path)} {shell_quote(url)} 2>/dev/null") == 0;
+}
+
+// Whether a newly fetched list may replace the kept one: dates sort as text.
+fn may_replace(kept: str, fresh: str) -> bool
+  example may_replace("", "2026-12-23")
+  example may_replace("2026-12-23", "2026-12-23")
+  example not may_replace("2026-12-23", "2026-12-22")
+{
+    return fresh >= kept;
+}
+
+fn refresh(dir: str) uses Fs, Proc, Ffi {
+    if not download_to(list_url(), f"{dir}/new.json") { return; }
+    if not download_to(f"{list_url()}.sig", f"{dir}/new.json.sig") { return; }
+    if not signed(dir, "new.json") { return; }
+    var kept = "";
+    if signed(dir, "models.json") { kept = parse_catalog(read_file(f"{dir}/models.json")).issued; }
+    if not may_replace(kept, parse_catalog(read_file(f"{dir}/new.json")).issued) { return; }
+    move_file(f"{dir}/new.json", f"{dir}/models.json");
+    move_file(f"{dir}/new.json.sig", f"{dir}/models.json.sig");
+}
+
+pub fn load_catalog(home: str) -> Loaded uses Fs, Proc, Ffi {
+    let dir = f"{home}/list";
+    make_dir(dir);
+    refresh(dir);
+    if not signed(dir, "models.json") {
+        return Loaded { problem: "Could not get a signed model list. Check the internet connection and try again.", catalog: parse_catalog(""), };
+    }
+    return Loaded { problem: "", catalog: parse_catalog(read_file(f"{dir}/models.json")), };
+}

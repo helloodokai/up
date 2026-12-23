@@ -1,0 +1,42 @@
+// What this computer is: chip, memory and free disk. macOS only so far.
+
+import "catalog";
+
+const GB: i64 = 1_073_741_824;
+
+// From `sysctl -n machdep.cpu.brand_string hw.memsize`. On Apple chips the graphics memory is the
+// main memory, so there is no separate figure for it.
+pub fn parse_mac(answer: str) -> Machine
+  example parse_mac("Apple M3 Max\n38654705664\n") == Machine { chip: "Apple M3 Max", apple: true, ram_gb: 36, gpu_gb: 0, }
+  example parse_mac("Intel(R) Core(TM) i9\n17179869184\n") == Machine { chip: "Intel(R) Core(TM) i9", apple: false, ram_gb: 16, gpu_gb: 0, }
+  example parse_mac("Apple M1\n?").ram_gb == 0
+  example parse_mac("") == Machine { chip: "", apple: false, ram_gb: 0, gpu_gb: 0, }
+{
+    let lines = answer.lines();
+    if lines.len < 2 { return Machine { chip: "", apple: false, ram_gb: 0, gpu_gb: 0, }; }
+    let chip = lines[0].trim();
+    return Machine { chip: chip, apple: chip.starts_with("Apple"), ram_gb: parse_i64(lines[1].trim(), 0) / GB, gpu_gb: 0, };
+}
+
+// Free bytes, from the last line of `df -Pk`.
+fn parse_free(answer: str) -> i64
+  example parse_free("Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/disk3s5 100 90 10 90% /Data\n") == 10240
+  example parse_free("") == 0
+  example parse_free("Filesystem\n/dev/disk1 100 90 10") == 10240
+  example parse_free("Filesystem\n/dev/disk1 100 90") == 0
+  example parse_free("Filesystem\n/dev/disk1 100 90 ? 9%") == 0
+{
+    let lines = answer.trim().lines();
+    if lines.len < 2 { return 0; }
+    let parts = words(lines[lines.len - 1]);
+    if parts.len < 4 { return 0; }
+    return parse_i64(parts[3], 0) * 1024;
+}
+
+pub fn this_machine() -> Machine uses Proc {
+    return parse_mac(run("sysctl -n machdep.cpu.brand_string hw.memsize"));
+}
+
+pub fn free_bytes(dir: str) -> i64 uses Proc {
+    return parse_free(run(f"df -Pk {shell_quote(dir)}"));
+}

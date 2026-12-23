@@ -1,0 +1,49 @@
+// The few things up needs from the system that Vow's library does not have.
+
+extern fn getpid() -> i32;
+extern fn creat(path: ptr, mode: i32) -> i32;
+extern fn lockf(fd: i32, how: i32, size: i64) -> i32;
+extern fn close(fd: i32) -> i32;
+extern fn rename(from: ptr, to: ptr) -> i32;
+extern fn write(fd: i32, text: ptr, size: u64) -> i64;
+
+const LOCK_OR_FAIL: i32 = 2i32;
+const OWNER_ONLY: i32 = 384i32;   // 0600
+
+pub fn my_pid() -> i64 uses Ffi { return getpid() as i64; }
+
+// Prints one line and sends it at once: Vow's println waits for a full buffer, and an app reading
+// progress must not.
+pub fn say(line: str) uses Ffi {
+    let text = f"{line}\n";
+    write(1i32, cstr(text), text.len as u64);
+}
+
+pub fn move_file(from: str, to: str) -> bool uses Ffi {
+    return rename(cstr(from), cstr(to)) == 0i32;
+}
+
+// Replaces a file in one step, so a reader sees the old text or the new, never half of it.
+pub fn write_whole(path: str, text: str) uses Fs(write), Ffi {
+    let fresh = f"{path}.{my_pid()}";
+    write_file(fresh, text);
+    move_file(fresh, path);
+}
+
+// Takes a lock that ends when this program does, however it ends. Programs started from here do not
+// inherit it. False if another program holds it.
+pub fn take_lock(path: str) -> bool uses Ffi {
+    let fd = creat(cstr(path), OWNER_ONLY);
+    if fd < 0i32 { return false; }
+    if lockf(fd, LOCK_OR_FAIL, 0) == 0i32 { return true; }
+    close(fd);
+    return false;
+}
+
+pub fn close_socket(sock: i64) uses Ffi { close(sock as i32); }
+
+// The command a process is running, "" if it has gone.
+pub fn command_of(pid: i64) -> str uses Proc {
+    if pid <= 0 { return ""; }
+    return run(f"ps -ww -o command= -p {pid} 2>/dev/null").trim();
+}

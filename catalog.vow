@@ -1,0 +1,95 @@
+// The model list: what it says, and which models it suggests for a machine. Pure.
+
+pub struct File { url: str, bytes: i64, sha256: str, }
+
+// mmproj is the part that reads images; bytes 0 means the model is text only.
+pub struct Model { id: str, name: str, files: List[File], mmproj: File, }
+
+pub struct Engine { build: str, macos_arm64: File, }
+
+// A rule fits a machine that has everything it asks for. `ladder` is best quality first.
+pub struct Rule { apple: bool, min_ram_gb: i64, gpu_gb: i64, ladder: List[str], }
+
+// What runs together: enough to start again with no model list and no network.
+pub struct Setup { engine: Engine, embedding: Model, main: Model, }
+
+// `issued` is a date; an older list never replaces a newer one.
+pub struct Catalog { issued: str, engine: Engine, embedding: Model, models: List[Model], rules: List[Rule], }
+
+pub struct Machine { chip: str, apple: bool, ram_gb: i64, gpu_gb: i64, }
+
+pub fn no_file() -> File { return File { url: "", bytes: 0, sha256: "", }; }
+
+pub fn no_setup() -> Setup {
+    return Setup { engine: Engine { build: "", macos_arm64: no_file(), }, embedding: no_model(), main: no_model(), };
+}
+
+fn no_model() -> Model { return Model { id: "", name: "", files: list(File), mmproj: no_file(), }; }
+
+pub fn parse_catalog(text: str) -> Catalog
+  example parse_catalog("{\"issued\": \"2026-12-23\"}").issued == "2026-12-23"
+  example parse_catalog("{\"models\": [{\"id\": \"a\", \"files\": [{\"bytes\": 7}]}]}").models[0].files[0].bytes == 7
+  example parse_catalog("{\"rules\": [{\"ladder\": [\"a\", \"b\"]}]}").rules[0].ladder.len == 2
+  example parse_catalog("").models.len == 0
+{
+    return from_json(text, Catalog {
+        issued: "",
+        engine: Engine { build: "", macos_arm64: no_file(), },
+        embedding: no_model(),
+        models: list(Model),
+        rules: list(Rule),
+    });
+}
+
+pub fn has_vision(m: Model) -> bool { return m.mmproj.bytes > 0; }
+
+// Everything a model needs on disk.
+pub fn all_files(m: Model) -> List[File]
+  example all_files(parse_catalog("{\"embedding\": {\"files\": [{\"bytes\": 2}], \"mmproj\": {\"bytes\": 5}}}").embedding).len == 2
+  example all_files(parse_catalog("{\"embedding\": {\"files\": [{\"bytes\": 2}]}}").embedding).len == 1
+{
+    var out = list(File);
+    for f in m.files { out.push(f); }
+    if has_vision(m) { out.push(m.mmproj); }
+    return out;
+}
+
+// A file's name, from the end of its address.
+pub fn file_name(f: File) -> str
+  example file_name(File { url: "https://x.co/a/b-1.gguf", bytes: 1, sha256: "", }) == "b-1.gguf"
+  example file_name(File { url: "plain", bytes: 1, sha256: "", }) == "plain"
+{
+    let parts = f.url.split("/");
+    return parts[parts.len - 1];
+}
+
+pub fn find_model(c: Catalog, id: str) -> Model
+  example find_model(parse_catalog("{\"models\": [{\"id\": \"a\"}, {\"id\": \"b\"}]}"), "b").id == "b"
+  example find_model(parse_catalog(""), "b").id == ""
+{
+    for m in c.models {
+        if m.id == id { return m; }
+    }
+    return no_model();
+}
+
+fn fits(r: Rule, m: Machine) -> bool
+  example fits(Rule { apple: true, min_ram_gb: 32, gpu_gb: 0, ladder: list(str), }, Machine { chip: "", apple: true, ram_gb: 32, gpu_gb: 0, })
+  example not fits(Rule { apple: true, min_ram_gb: 32, gpu_gb: 0, ladder: list(str), }, Machine { chip: "", apple: true, ram_gb: 31, gpu_gb: 0, })
+  example not fits(Rule { apple: true, min_ram_gb: 0, gpu_gb: 0, ladder: list(str), }, Machine { chip: "", apple: false, ram_gb: 64, gpu_gb: 0, })
+  example not fits(Rule { apple: false, min_ram_gb: 32, gpu_gb: 16, ladder: list(str), }, Machine { chip: "", apple: false, ram_gb: 128, gpu_gb: 12, })
+  example fits(Rule { apple: false, min_ram_gb: 32, gpu_gb: 16, ladder: list(str), }, Machine { chip: "", apple: false, ram_gb: 128, gpu_gb: 16, })
+{
+    return (not r.apple or m.apple) and m.ram_gb >= r.min_ram_gb and m.gpu_gb >= r.gpu_gb;
+}
+
+// The models to try on this machine, best quality first: the first rule that fits wins.
+pub fn ladder_for(c: Catalog, m: Machine) -> List[str]
+  example ladder_for(parse_catalog("{\"rules\": [{\"min_ram_gb\": 32, \"ladder\": [\"big\"]}, {\"ladder\": [\"small\"]}]}"), Machine { chip: "", apple: true, ram_gb: 8, gpu_gb: 0, }) == list_of(["small"])
+  example ladder_for(parse_catalog("{\"rules\": [{\"min_ram_gb\": 32, \"ladder\": [\"big\"]}, {\"ladder\": [\"small\"]}]}"), Machine { chip: "", apple: true, ram_gb: 36, gpu_gb: 0, }) == list_of(["big"])
+{
+    for r in c.rules {
+        if fits(r, m) { return r.ladder; }
+    }
+    return list(str);
+}

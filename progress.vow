@@ -1,0 +1,28 @@
+// How far an install has got: kept in a file so every app on the machine can show the same thing.
+
+import "system";
+
+pub struct Progress { state: str, step: str, model: str, done_bytes: i64, total_bytes: i64, error: str, }
+
+pub fn working(step: str, model: str, done: i64, total: i64) -> Progress {
+    let state = if step == "starting" { "starting" } else { "downloading" };
+    return Progress { state: state, step: step, model: model, done_bytes: done, total_bytes: total, error: "", };
+}
+
+pub fn failed(why: str) -> Progress
+  example failed("no") == Progress { state: "failed", step: "", model: "", done_bytes: 0, total_bytes: 0, error: "no", }
+{
+    return Progress { state: "failed", step: "", model: "", done_bytes: 0, total_bytes: 0, error: why, };
+}
+
+pub fn read_progress(home: str) -> Progress uses Fs(read) {
+    let none = Progress { state: "", step: "", model: "", done_bytes: 0, total_bytes: 0, error: "", };
+    return from_json(try_read_file(f"{home}/progress.json", ""), none);
+}
+
+// Keeps the news for other apps and prints it for this one.
+pub fn report(home: str, p: Progress) uses Fs(write), Ffi {
+    let line = to_json(p);
+    write_whole(f"{home}/progress.json", line);
+    say(line);
+}

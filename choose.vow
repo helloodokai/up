@@ -1,0 +1,75 @@
+// Which model to keep, from how fast each one really ran here. Pure.
+
+// Tokens a second that feel quick, and the least that is still comfortable.
+const QUICK: f64 = 30.0;
+const COMFORTABLE: f64 = 20.0;
+
+// speed 0 means the model would not run on this machine.
+pub struct Trial { model: str, speed: f64, }
+
+pub union Next {
+    Try(str),
+    Keep(str),
+    NothingRuns,
+}
+
+pub fn is_slow(speed: f64) -> bool
+  example is_slow(19.9)
+  example not is_slow(20.0)
+{
+    return speed < COMFORTABLE;
+}
+
+fn first_at_least(trials: List[Trial], speed: f64) -> str
+  example first_at_least(list_of([Trial { model: "a", speed: 19.0, }, Trial { model: "b", speed: 20.0, }]), 20.0) == "b"
+  example first_at_least(list(Trial), 20.0) == ""
+{
+    for t in trials {
+        if t.speed >= speed { return t.model; }
+    }
+    return "";
+}
+
+fn fastest(trials: List[Trial]) -> Trial
+  example fastest(list_of([Trial { model: "a", speed: 5.0, }, Trial { model: "b", speed: 9.0, }, Trial { model: "c", speed: 9.0, }])).model == "b"
+  example fastest(list(Trial)).model == ""
+{
+    var best = Trial { model: "", speed: 0.0, };
+    for t in trials {
+        if t.speed > best.speed { best = t; }
+    }
+    return best;
+}
+
+// `ladder` is best quality first and `trials` are its first models, in the same order. Stop at the first
+// quick one. When none is quick keep the best comfortable one, and failing that the fastest.
+pub fn next_step(ladder: List[str], trials: List[Trial]) -> Next
+  requires trials.len <= ladder.len
+  example next_step(list_of(["a", "b"]), list(Trial)) == Next.Try("a")
+  example next_step(list_of(["a", "b"]), list_of([Trial { model: "a", speed: 30.0, }])) == Next.Keep("a")
+  example next_step(list_of(["a", "b"]), list_of([Trial { model: "a", speed: 29.9, }])) == Next.Try("b")
+  example next_step(list_of(["a", "b"]), list_of([Trial { model: "a", speed: 21.0, }, Trial { model: "b", speed: 28.0, }])) == Next.Keep("a")
+  example next_step(list_of(["a", "b"]), list_of([Trial { model: "a", speed: 21.0, }, Trial { model: "b", speed: 31.0, }])) == Next.Keep("b")
+  example next_step(list_of(["a", "b"]), list_of([Trial { model: "a", speed: 4.0, }, Trial { model: "b", speed: 9.0, }])) == Next.Keep("b")
+  example next_step(list_of(["a"]), list_of([Trial { model: "a", speed: 0.0, }])) == Next.NothingRuns
+  example next_step(list(str), list(Trial)) == Next.NothingRuns
+{
+    let quick = first_at_least(trials, QUICK);
+    if quick != "" { return Next.Keep(quick); }
+    if trials.len < ladder.len { return Next.Try(ladder[trials.len]); }
+    let comfortable = first_at_least(trials, COMFORTABLE);
+    if comfortable != "" { return Next.Keep(comfortable); }
+    let best = fastest(trials);
+    if best.speed > 0.0 { return Next.Keep(best.model); }
+    return Next.NothingRuns;
+}
+
+pub fn speed_of(trials: List[Trial], model: str) -> f64
+  example speed_of(list_of([Trial { model: "a", speed: 5.0, }]), "a") == 5.0
+  example speed_of(list(Trial), "a") == 0.0
+{
+    for t in trials {
+        if t.model == model { return t.speed; }
+    }
+    return 0.0;
+}

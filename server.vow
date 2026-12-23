@@ -1,0 +1,144 @@
+// Starting, watching, measuring and stopping the two llama-server processes.
+
+import "catalog";
+import "download";
+import "system";
+
+const LOAD_LIMIT_MS: i64 = 300_000;
+const SMALL_RAM_GB: i64 = 8;
+
+pub struct Running { main_pid: i64, main_port: i64, embedding_pid: i64, embedding_port: i64, }
+
+pub fn nothing_running() -> Running { return Running { main_pid: 0, main_port: 0, embedding_pid: 0, embedding_port: 0, }; }
+
+pub fn read_running(home: str) -> Running uses Fs(read) {
+    return from_json(try_read_file(f"{home}/run.json", ""), nothing_running());
+}
+
+fn keep_running(home: str, r: Running) uses Fs(write), Ffi { write_whole(f"{home}/run.json", to_json(r)); }
+
+pub fn engine_dir(home: str, e: Engine) -> str { return f"{home}/engine/{e.build}"; }
+
+// The archive holds one folder, whatever it is called; its contents become the engine's folder.
+pub fn unpack_engine(home: str, e: Engine) -> bool uses Fs(read), Proc {
+    let dir = shell_quote(engine_dir(home, e));
+    if file_exists(f"{engine_dir(home, e)}/llama-server") { return true; }
+    let archive = shell_quote(stored(home, e.macos_arm64));
+    return run_status(f"rm -rf {dir} {dir}.new && mkdir -p {dir}.new && tar -xzf {archive} -C {dir}.new --strip-components 1 && mv {dir}.new {dir}") == 0;
+}
+
+// llama.cpp finds the parts of a split model by name, so each model gets a folder of named links.
+fn link_model(home: str, m: Model) -> str uses Fs(write), Proc {
+    let dir = f"{home}/models/{m.id}";
+    make_dir(dir);
+    for f in all_files(m) { run(f"ln -sf {shell_quote(stored(home, f))} {shell_quote(f"{dir}/{file_name(f)}")}"); }
+    return dir;
+}
+
+// This computer only, and no web page may read the answers. The server's prompt cache is held to 1 GB
+// (its default is 8), since the main model already fills most of the memory.
+fn shared_args(port: i64) -> str
+  example shared_args(81).contains("--host 127.0.0.1 --port 81 ")
+{
+    return f"--host 127.0.0.1 --port {port} --cors-origins localhost --offline --no-ui --cache-ram 1024 -np 1";
+}
+
+fn main_args(dir: str, m: Model, port: i64) -> str
+  example main_args("/m", Model { id: "a", name: "A", files: list_of([File { url: "x/a.gguf", bytes: 1, sha256: "", }]), mmproj: no_file(), }, 81).starts_with("-m '/m/a.gguf' --host")
+{
+    var images = "";
+    if has_vision(m) { images = f" --mmproj {shell_quote(f"{dir}/{file_name(m.mmproj)}")}"; }
+    return f"-m {shell_quote(f"{dir}/{file_name(m.files[0])}")}{images} {shared_args(port)} -c 16384";
+}
+
+// With little memory the embedding model leaves it after a minute unused, and comes back when asked.
+fn embedding_args(dir: str, m: Model, port: i64, ram_gb: i64) -> str
+  example embedding_args("/m", Model { id: "a", name: "A", files: list_of([File { url: "x/a.gguf", bytes: 1, sha256: "", }]), mmproj: no_file(), }, 81, 8).ends_with("--sleep-idle-seconds 60")
+  example embedding_args("/m", Model { id: "a", name: "A", files: list_of([File { url: "x/a.gguf", bytes: 1, sha256: "", }]), mmproj: no_file(), }, 81, 9).ends_with("-c 2048")
+{
+    let sleep = if ram_gb <= SMALL_RAM_GB { " --sleep-idle-seconds 60" } else { "" };
+    return f"-m {shell_quote(f"{dir}/{file_name(m.files[0])}")} --embedding {shared_args(port)} -c 2048{sleep}";
+}
+
+fn free_port() -> i64 uses Net("127.0.0.1"), Ffi {
+    let sock = tcp_listen(0);
+    let port = listen_port(sock);
+    close_socket(sock);
+    return port;
+}
+
+// Starts a server that outlives this program, and gives its process id.
+fn launch(home: str, e: Engine, args: str, log: str) -> i64 uses Fs(write), Proc {
+    make_dir(f"{home}/log");
+    let program = shell_quote(f"{engine_dir(home, e)}/llama-server");
+    let out = shell_quote(f"{home}/log/{log}.log");
+    return parse_i64(run(f"nohup {program} {args} </dev/null >{out} 2>&1 & echo $!").trim(), 0);
+}
+
+pub fn alive(home: str, pid: i64) -> bool uses Proc { return command_of(pid).contains(f"{home}/engine/"); }
+
+pub fn healthy(port: i64) -> bool uses Net("127.0.0.1") timeout 5 {
+    return http_request("GET", f"http://127.0.0.1:{port}/health", list(str), "").ok;
+}
+
+fn wait_until_ready(home: str, pid: i64, port: i64) -> bool uses Proc, Net("127.0.0.1"), Clock {
+    var waited = 0;
+    while waited < LOAD_LIMIT_MS {
+        if healthy(port) { return true; }
+        if not alive(home, pid) { return false; }
+        sleep_ms(500);
+        waited += 500;
+    }
+    return false;
+}
+
+pub fn both_up(home: str, r: Running) -> bool uses Proc, Net("127.0.0.1") {
+    return alive(home, r.main_pid) and alive(home, r.embedding_pid) and healthy(r.main_port) and healthy(r.embedding_port);
+}
+
+fn stop_process(home: str, pid: i64) uses Proc, Clock {
+    if not alive(home, pid) { return; }
+    run(f"kill {pid}");
+    for i in 0..50 {
+        if not alive(home, pid) { return; }
+        sleep_ms(200);
+    }
+    run(f"kill -9 {pid}");
+}
+
+pub fn stop_all(home: str) uses Fs, Proc, Clock {
+    let r = read_running(home);
+    stop_process(home, r.main_pid);
+    stop_process(home, r.embedding_pid);
+    remove_file(f"{home}/run.json");
+}
+
+// Starts the embedding model first, so the main one sizes itself around it. False if either will not run.
+pub fn start_all(home: str, s: Setup, ram_gb: i64) -> bool uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
+    stop_all(home);
+    var r = nothing_running();
+    r.embedding_port = free_port();
+    r.embedding_pid = launch(home, s.engine, embedding_args(link_model(home, s.embedding), s.embedding, r.embedding_port, ram_gb), "embedding");
+    keep_running(home, r);
+    if not wait_until_ready(home, r.embedding_pid, r.embedding_port) { stop_all(home); return false; }
+    r.main_port = free_port();
+    r.main_pid = launch(home, s.engine, main_args(link_model(home, s.main), s.main, r.main_port), "main");
+    keep_running(home, r);
+    if not wait_until_ready(home, r.main_pid, r.main_port) { stop_all(home); return false; }
+    return true;
+}
+
+fn ask(port: i64, words: i64) -> str uses Net("127.0.0.1") timeout 90 {
+    let body = f"{{\"messages\": [{{\"role\": \"user\", \"content\": \"Explain how bridges are built.\"}}], \"max_tokens\": {words}}}";
+    return http_request("POST", f"http://127.0.0.1:{port}/v1/chat/completions", list_of(["Content-Type: application/json"]), body).body;
+}
+
+// Tokens a second on this machine, 0 if it cannot answer. The first short answer only warms it up.
+pub fn measure(port: i64) -> f64 uses Net("127.0.0.1") {
+    ask(port, 16);
+    return json_f64(ask(port, 256), "timings.predicted_per_second", 0.0);
+}
+
+pub fn sees_images(port: i64) -> bool uses Net("127.0.0.1") timeout 5 {
+    return json_bool(http_request("GET", f"http://127.0.0.1:{port}/props", list(str), "").body, "modalities.vision", false);
+}

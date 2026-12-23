@@ -1,0 +1,104 @@
+{
+  "issued": "2026-12-23",
+  "engine": {
+    "build": "b13368",
+    "macos_arm64": {
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-macos-arm64.tar.gz",
+      "bytes": 17629551,
+      "sha256": "615d610946ca893197d29d6fe4fced29db4a65aafc06c6883617902cdf8b066c"
+    }
+  },
+  "embedding": {
+    "id": "qwen3-embedding-600m-q8",
+    "name": "Qwen3 Embedding 0.6B",
+    "files": [
+      {
+        "url": "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/370f27d7550e0def9b39c1f16d3fbaa13aa67728/Qwen3-Embedding-0.6B-Q8_0.gguf",
+        "bytes": 639150592,
+        "sha256": "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439"
+      }
+    ]
+  },
+  "models": [
+    {
+      "id": "qwen4-35b-q4",
+      "name": "Qwen4 35B (4-bit)",
+      "files": [
+        {
+          "url": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+          "bytes": 23664328800,
+          "sha256": "d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433"
+        },
+        {
+          "url": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+          "bytes": 11520258240,
+          "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+        }
+      ],
+      "mmproj": {
+        "url": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/mmproj-F16.gguf",
+        "bytes": 899283200,
+        "sha256": "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6"
+      }
+    },
+    {
+      "id": "qwen4-35b-q3",
+      "name": "Qwen4 35B (3-bit)",
+      "files": [
+        {
+          "url": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",
+          "bytes": 17214963808,
+          "sha256": "baf836c679dd4613b4a91948a70e9aa7ca7ce4f5195083f9e46b60b6c0cd9f30"
+        },
+        {
+          "url": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf",
+          "bytes": 11520258240,
+          "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+        }
+      ],
+      "mmproj": {
+        "url": "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/mmproj-F16.gguf",
+        "bytes": 899283200,
+        "sha256": "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6"
+      }
+    },
+    {
+      "id": "gemma4-e2b-q4",
+      "name": "Gemma 4 E2B (4-bit)",
+      "files": [
+        {
+          "url": "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/0314792d7f1f7e229411f620751375812bb9faf2/gemma-4-E2B-it-UD-Q4_K_XL.gguf",
+          "bytes": 3184496736,
+          "sha256": "b52f438017efaec5debf1c0d8be690571e212a07c312f1102bbce927258cfc32"
+        }
+      ],
+      "mmproj": {
+        "url": "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/0314792d7f1f7e229411f620751375812bb9faf2/mmproj-F16.gguf",
+        "bytes": 985654080,
+        "sha256": "140be8d7849741f88c50757d529b84373ee8e27052cc2236855b537f4a8215fa"
+      }
+    }
+  ],
+  "rules": [
+    {
+      "apple": true,
+      "min_ram_gb": 32,
+      "ladder": [
+        "qwen4-35b-q4",
+        "qwen4-35b-q3"
+      ]
+    },
+    {
+      "gpu_gb": 16,
+      "min_ram_gb": 32,
+      "ladder": [
+        "qwen4-35b-q3"
+      ]
+    },
+    {
+      "ladder": [
+        "gemma4-e2b-q4"
+      ]
+    }
+  ]
+}

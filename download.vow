@@ -1,0 +1,113 @@
+// Getting a file: carries on from where it stopped, and only counts once its hash is right.
+// Files are kept under their hash, so two models that share a file share one copy.
+
+import "catalog";
+import "progress";
+import "system";
+
+const MAX_STALLS: i64 = 5;
+const LOOK_EVERY_MS: i64 = 500;
+
+pub fn stored(home: str, f: File) -> str
+  example stored("/h", File { url: "u", bytes: 1, sha256: "ab", }) == "/h/files/ab"
+{
+    return f"{home}/files/{f.sha256}";
+}
+
+fn part_of(home: str, f: File) -> str { return f"{stored(home, f)}.part"; }
+
+pub fn have(home: str, f: File) -> bool uses Fs(read) { return file_size(stored(home, f)) == f.bytes; }
+
+// Bytes of this file already on disk, finished or not.
+pub fn got(home: str, f: File) -> i64 uses Fs(read) {
+    if have(home, f) { return f.bytes; }
+    return max(0, file_size(part_of(home, f)));
+}
+
+pub fn got_all(home: str, files: List[File]) -> i64 uses Fs(read) {
+    var n = 0;
+    for f in files { n += got(home, f); }
+    return n;
+}
+
+pub fn size_all(files: List[File]) -> i64
+  example size_all(list_of([File { url: "", bytes: 3, sha256: "", }, File { url: "", bytes: 4, sha256: "", }])) == 7
+{
+    var n = 0;
+    for f in files { n += f.bytes; }
+    return n;
+}
+
+// curl in the background, with a watcher that ends it if up goes away, so a killed install never
+// leaves a download running. The watcher writes curl's exit code when it has finished.
+fn curl_command(url: str, part: str, owner: i64) -> str
+  example curl_command("https://x/a", "/h/a.part", 7).contains("-C - ")
+  example curl_command("https://x/a", "/h/a.part", 7).contains("kill -0 7 ")
+{
+    let p = shell_quote(part);
+    let curl = f"curl -fsSL -C - --connect-timeout 20 --speed-limit 1000 --speed-time 60 -o {p} {shell_quote(url)} 2>{p}.err";
+    let watch = f"while kill -0 $c 2>/dev/null; do kill -0 {owner} 2>/dev/null || kill $c; sleep 0.3; done";
+    return f"rm -f {p}.exit; ( {curl} & c=$!; echo $c >{p}.pid; {watch}; wait $c; echo $? >{p}.exit ) </dev/null >/dev/null 2>&1 &";
+}
+
+// A curl left by an install that was just killed ends within a moment; two must never write one file.
+fn wait_for_old_curl(part: str) uses Fs(read), Proc, Clock {
+    let pid = parse_i64(try_read_file(f"{part}.pid", "").trim(), 0);
+    while command_of(pid).contains(part) { sleep_ms(100); }
+}
+
+fn right_hash(path: str, hash: str) -> bool uses Proc {
+    let answer = run(f"if command -v sha256sum >/dev/null; then sha256sum {shell_quote(path)}; else shasum -a 256 {shell_quote(path)}; fi");
+    return answer.starts_with(f"{hash} ");
+}
+
+fn clear_up(part: str) uses Fs(write) {
+    for end in list_of([".pid", ".exit", ".err"]) { remove_file(f"{part}{end}"); }
+}
+
+// One go at the rest of the file. `done` is what came before this file in the step.
+fn pull(home: str, f: File, p: Progress, before: i64) uses Fs, Proc, Clock, Ffi {
+    let part = part_of(home, f);
+    run(curl_command(f.url, part, my_pid()));
+    while file_size(f"{part}.exit") <= 0 {
+        report(home, working(p.step, p.model, before + got(home, f), p.total_bytes));
+        sleep_ms(LOOK_EVERY_MS);
+    }
+}
+
+// Makes sure one file is here and right. "" when it is, otherwise why not.
+fn fetch(home: str, f: File, p: Progress, before: i64) -> str uses Fs, Proc, Clock, Ffi {
+    if have(home, f) { return ""; }
+    let part = part_of(home, f);
+    wait_for_old_curl(part);
+    var stalls = 0;
+    while file_size(part) < f.bytes {
+        let had = got(home, f);
+        pull(home, f, p, before);
+        if got(home, f) > had { stalls = 0; } else { stalls += 1; }
+        if stalls >= MAX_STALLS {
+            return f"Could not download {file_name(f)}: {try_read_file(f"{part}.err", "").trim()}";
+        }
+        sleep_ms(stalls * 1000);
+    }
+    clear_up(part);
+    report(home, working("checking", p.model, before + f.bytes, p.total_bytes));
+    if not right_hash(part, f.sha256) {
+        remove_file(part);
+        return f"{file_name(f)} is not the file the model list promised, so it was thrown away";
+    }
+    move_file(part, stored(home, f));
+    return "";
+}
+
+// Makes sure all of these are here. "" when they are, otherwise why not.
+pub fn fetch_all(home: str, files: List[File], step: str, model: str) -> str uses Fs, Proc, Clock, Ffi {
+    let p = working(step, model, 0, size_all(files));
+    var before = 0;
+    for f in files {
+        let problem = fetch(home, f, p, before);
+        if problem != "" { return problem; }
+        before += f.bytes;
+    }
+    return "";
+}

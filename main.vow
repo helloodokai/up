@@ -1,0 +1,249 @@
+// up: one local model service for every app on this machine.
+//   up plan | install --yes | status | start | stop
+// Every answer is JSON, one object to a line.
+
+import "catalog";
+import "choose";
+import "download";
+import "list";
+import "machine";
+import "progress";
+import "server";
+import "system";
+
+const SPARE_DISK: i64 = 5_000_000_000;   // never fill the disk past this
+
+struct Installed { setup: Setup, vision: bool, speed: f64, }
+
+struct Option { model: str, name: str, vision: bool, download_bytes: i64, }
+
+struct Plan { machine: Machine, choice: Option, fallbacks: List[Option], free_bytes: i64, enough_disk: bool, }
+
+struct Ready { state: str, base_url: str, embeddings_url: str, model: str, vision: bool, tokens_per_sec: f64, slow: bool, }
+
+struct Quiet { state: str, downloaded_bytes: i64, }
+
+fn read_installed(home: str) -> Installed uses Fs(read) {
+    return from_json(try_read_file(f"{home}/installed.json", ""), Installed { setup: no_setup(), vision: false, speed: 0.0, });
+}
+
+fn ready_line(r: Running, i: Installed) -> str
+  example json_str(ready_line(Running { main_pid: 1, main_port: 81, embedding_pid: 2, embedding_port: 82, }, Installed { setup: no_setup(), vision: true, speed: 41.0, }), "base_url", "") == "http://127.0.0.1:81/v1"
+{
+    return to_json(Ready {
+        state: "ready",
+        base_url: f"http://127.0.0.1:{r.main_port}/v1",
+        embeddings_url: f"http://127.0.0.1:{r.embedding_port}/v1",
+        model: i.setup.main.id, vision: i.vision, tokens_per_sec: i.speed, slow: is_slow(i.speed),
+    });
+}
+
+// --- plan ---
+
+// What installing this model would still have to download, once `also` is here too.
+fn still_needed(home: str, files: List[File], also: List[File]) -> i64 uses Fs(read) {
+    var n = 0;
+    for f in files {
+        if not holds(also, f) { n += f.bytes - got(home, f); }
+    }
+    return n;
+}
+
+fn holds(files: List[File], f: File) -> bool
+  example holds(list_of([File { url: "x", bytes: 1, sha256: "a", }]), File { url: "y", bytes: 1, sha256: "a", })
+  example not holds(list(File), File { url: "y", bytes: 1, sha256: "a", })
+{
+    for x in files {
+        if x.sha256 == f.sha256 { return true; }
+    }
+    return false;
+}
+
+fn option(home: str, m: Model, also: List[File], extra: i64) -> Option uses Fs(read) {
+    return Option { model: m.id, name: m.name, vision: has_vision(m), download_bytes: still_needed(home, all_files(m), also) + extra, };
+}
+
+// What every install needs whichever main model is picked.
+fn basics(c: Catalog) -> List[File] {
+    var out = all_files(c.embedding);
+    out.push(c.engine.macos_arm64);
+    return out;
+}
+
+fn make_plan(home: str, c: Catalog, ladder: List[str]) -> Plan uses Fs(read), Proc {
+    let first = find_model(c, ladder[0]);
+    var fallbacks = list(Option);
+    for i in 1..ladder.len { fallbacks.push(option(home, find_model(c, ladder[i]), all_files(first), 0)); }
+    let choice = option(home, first, list(File), still_needed(home, basics(c), list(File)));
+    let free = free_bytes(home);
+    return Plan { machine: this_machine(), choice: choice, fallbacks: fallbacks, free_bytes: free, enough_disk: free - choice.download_bytes >= SPARE_DISK, };
+}
+
+// --- install ---
+
+fn setup_with(c: Catalog, m: Model) -> Setup { return Setup { engine: c.engine, embedding: c.embedding, main: m, }; }
+
+fn room_for(home: str, files: List[File]) -> bool uses Fs(read), Proc {
+    return free_bytes(home) - still_needed(home, files, list(File)) >= SPARE_DISK;
+}
+
+// Downloads one model and runs it to see how fast it is. A problem stops the install; a model that
+// has no room or will not run is only a trial with speed 0.
+struct Outcome { problem: str, speed: f64, }
+
+fn try_model(home: str, c: Catalog, m: Model, ram_gb: i64) -> Outcome uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
+    let files = all_files(m);
+    if not room_for(home, files) { return Outcome { problem: "", speed: 0.0, }; }
+    let problem = fetch_all(home, files, "model", m.id);
+    if problem != "" { return Outcome { problem: problem, speed: 0.0, }; }
+    report(home, working("starting", m.id, 0, 0));
+    if not start_all(home, setup_with(c, m), ram_gb) { return Outcome { problem: "", speed: 0.0, }; }
+    return Outcome { problem: "", speed: measure(read_running(home).main_port), };
+}
+
+// Removes downloads and model folders the chosen model does not use.
+fn tidy(home: str, c: Catalog, m: Model) uses Fs, Proc {
+    var wanted = all_files(m);
+    for f in all_files(c.embedding) { wanted.push(f); }
+    for name in list_dir(f"{home}/files") {
+        if not holds(wanted, File { url: "", bytes: 0, sha256: name, }) { remove_file(f"{home}/files/{name}"); }
+    }
+    for id in list_dir(f"{home}/models") {
+        if id != m.id and id != c.embedding.id { run(f"rm -rf {shell_quote(f"{home}/models/{id}")}"); }
+    }
+}
+
+fn settle(home: str, c: Catalog, id: str, trials: List[Trial], ram_gb: i64) -> str uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
+    let m = find_model(c, id);
+    if trials[trials.len - 1].model != id and not start_all(home, setup_with(c, m), ram_gb) { return f"{m.name} stopped working"; }
+    let vision = sees_images(read_running(home).main_port);
+    write_whole(f"{home}/installed.json", to_json(Installed { setup: setup_with(c, m), vision: vision, speed: speed_of(trials, id), }));
+    tidy(home, c, m);
+    remove_file(f"{home}/progress.json");
+    return "";
+}
+
+// "" when a model is installed and running, otherwise why not.
+fn install(home: str, c: Catalog, m: Machine) -> str uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
+    let ladder = ladder_for(c, m);
+    let first = basics(c);
+    if not room_for(home, first) { return "There is not enough free disk space"; }
+    let problem = fetch_all(home, first, "engine", "");
+    if problem != "" { return problem; }
+    if not unpack_engine(home, c.engine) { return "Could not unpack llama.cpp"; }
+    var trials = list(Trial);
+    while true {
+        match next_step(ladder, trials) {
+            Try(id) => {
+                let o = try_model(home, c, find_model(c, id), m.ram_gb);
+                if o.problem != "" { return o.problem; }
+                trials.push(Trial { model: id, speed: o.speed, });
+            }
+            Keep(id) => { return settle(home, c, id, trials, m.ram_gb); }
+            NothingRuns => { return "No model on the list fits or runs on this machine"; }
+        }
+    }
+    return "";
+}
+
+// Waits for the one lock on the service, passing on the news of whoever holds it.
+fn wait_for_turn(home: str) uses Fs, Clock, Ffi {
+    while not take_lock(f"{home}/lock") {
+        say(to_json(read_progress(home)));
+        sleep_ms(1000);
+    }
+}
+
+// --- the commands ---
+
+fn fail(why: str) uses Ffi, Io {
+    say(to_json(failed(why)));
+    exit(1);
+}
+
+fn load_or_fail(home: str) -> Catalog uses Fs, Proc, Ffi, Io {
+    let l = load_catalog(home);
+    if l.problem != "" { fail(l.problem); }
+    if run("uname -sm").trim() != "Darwin arm64" { fail("up runs on Macs with Apple silicon only, for now"); }
+    return l.catalog;
+}
+
+fn plan_command(home: str) uses Fs, Proc, Ffi, Io {
+    let c = load_or_fail(home);
+    say(to_json(make_plan(home, c, ladder_for(c, this_machine()))));
+}
+
+fn start_command(home: str) uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi, Io {
+    wait_for_turn(home);
+    let i = read_installed(home);
+    if i.setup.main.id == "" { fail("Nothing is installed yet"); }
+    if not both_up(home, read_running(home)) {
+        report(home, working("starting", i.setup.main.id, 0, 0));
+        let started = start_all(home, i.setup, this_machine().ram_gb);
+        remove_file(f"{home}/progress.json");
+        if not started { fail(f"The model would not start. See {home}/log/main.log"); }
+    }
+    say(ready_line(read_running(home), i));
+}
+
+fn install_command(home: str) uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi, Io {
+    wait_for_turn(home);
+    if read_installed(home).setup.main.id == "" {
+        let problem = install(home, load_or_fail(home), this_machine());
+        if problem != "" {
+            stop_all(home);
+            report(home, failed(problem));
+            exit(1);
+        }
+        say(ready_line(read_running(home), read_installed(home)));
+        return;
+    }
+    start_command(home);
+}
+
+fn stop_command(home: str) uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi, Io {
+    if not take_lock(f"{home}/lock") { fail("An install or start is still going"); }
+    stop_all(home);
+    say(status_line(home));
+}
+
+fn status_line(home: str) -> str uses Fs, Proc, Net("127.0.0.1"), Ffi {
+    let p = read_progress(home);
+    let busy = not take_lock(f"{home}/lock");
+    if busy and p.state != "" { return to_json(p); }
+    let i = read_installed(home);
+    if i.setup.main.id == "" {
+        if p.state == "failed" { return to_json(p); }
+        return to_json(Quiet { state: "not_installed", downloaded_bytes: bytes_kept(home), });
+    }
+    let r = read_running(home);
+    if both_up(home, r) { return ready_line(r, i); }
+    return to_json(Quiet { state: "stopped", downloaded_bytes: bytes_kept(home), });
+}
+
+fn bytes_kept(home: str) -> i64 uses Fs(read) {
+    var n = 0;
+    for name in list_dir(f"{home}/files") { n += max(0, file_size(f"{home}/files/{name}")); }
+    return n;
+}
+
+// An argument, "" when it was not given.
+fn given(i: i64) -> str uses Io {
+    if i >= arg_count() { return ""; }
+    return arg(i);
+}
+
+fn main() uses Io, Env, Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
+    let home = env("UP_HOME", f"{env("HOME", "")}/.up");
+    make_dir(f"{home}/files");
+    make_dir(f"{home}/models");
+    let command = given(1);
+    if command == "plan" { plan_command(home); return; }
+    if command == "status" { say(status_line(home)); return; }
+    if command == "start" { start_command(home); return; }
+    if command == "stop" { stop_command(home); return; }
+    if command == "install" and given(2) == "--yes" { install_command(home); return; }
+    if command == "install" { fail("Show the person `up plan` first, then run `up install --yes`"); }
+    eprintln("usage: up plan | install --yes | status | start | stop");
+    exit(2);
+}
