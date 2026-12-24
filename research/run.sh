@@ -6,9 +6,12 @@ cd "$(dirname "$0")/.."
 [ -z "$(git status --porcelain)" ] || { echo "Commit or put away your changes first."; exit 1; }
 git fetch -q origin
 back=$(git symbolic-ref -q --short HEAD || git rev-parse HEAD)
-report=$(mktemp)
-trap 'git checkout -qf "$back"; rm -f "$report"' EXIT
+report=$(mktemp) UP=$(mktemp)
+export UP
+trap 'git checkout -qf "$back"; rm -f "$report" "$UP"' EXIT
 git checkout -q --detach origin/main
+"${VOWC:-vowc}" build main.vow --release -o "$UP"      # it does the picking
+python3 tests/test_evidence.py
 python3 tests/test_research.py
 python3 research/propose.py "$report"
 open=$(gh pr list --head list/next --state open --json number -q '.[0].number')
