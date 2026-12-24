@@ -129,12 +129,13 @@ class Service(unittest.TestCase):
         self.run_up("stop")
 
     def publish(self, models, issued="2026-01-01", key=None):
+        for place, m in enumerate(models):
+            m.setdefault("scores", dict.fromkeys(("chat", "writing", "images", "coding", "agents", "reasoning"), len(models) - place))
         catalog = {
             "issued": issued,
             "engine": {"build": "b1", "macos_arm64": self.net.put("engine.tar.gz", fake_engine())},
             "embedding": {"id": "embed", "name": "Embed", "files": [self.net.put("embed.gguf", gguf(1))]},
             "models": models,
-            "rules": [{"ladder": [m["id"] for m in models]}],
         }
         path = self.work / "models.json"
         path.write_text(json.dumps(catalog))
@@ -145,8 +146,11 @@ class Service(unittest.TestCase):
         self.net.put("models.json", path.read_bytes())
         self.net.put("models.json.sig", sig.read_bytes())
 
-    def model(self, name, speed, size=MB, vision=True):
-        m = {"id": name, "name": name, "files": [self.net.put(f"{name}.gguf", gguf(speed, size))]}
+    def model(self, name, speed, size=MB, vision=True, **scores):
+        """`speed` is how fast it turns out to be; to `up` they all look quick until then. In a list, the better come first
+        unless `scores` say so."""
+        m = {"id": name, "name": name, "family": name, "files": [self.net.put(f"{name}.gguf", gguf(speed, size))], "reads": 10 ** 6}
+        if scores: m["scores"] = scores
         if vision:
             m["mmproj"] = self.net.put(f"{name}-mmproj.gguf", gguf(0))
         return m
@@ -264,6 +268,15 @@ class Service(unittest.TestCase):
         ready = self.last("install", "--yes")
         self.assertEqual((ready["model"], ready["slow"]), ("big", False))
 
+    def test_a_clearly_better_model_need_only_be_comfortable(self):
+        self.publish([self.model("big", 22), self.model("small", 60)])
+        self.assertEqual(self.last("install", "--yes")["model"], "big")
+        self.assertNotIn("small.gguf", self.net.starts)
+
+    def test_a_little_better_must_be_quick(self):
+        self.publish([self.model("big", 22, chat=1), self.model("small", 60, chat=0.9)])
+        self.assertEqual(self.last("install", "--yes")["model"], "small")
+
     def test_a_model_that_will_not_run_is_passed_over(self):
         self.publish([self.model("big", "broken"), self.model("small", 9, vision=False)])
         ready = self.last("install", "--yes")
@@ -340,6 +353,40 @@ class Service(unittest.TestCase):
         self.last("skip", "new")
         self.assertEqual(self.last("check")["state"], "current")
         self.assertNotIn("new.gguf", self.net.sent)
+
+    def test_what_apps_need_decides_what_is_best(self):
+        self.publish([self.model("talker", 50, chat=2, writing=2, coding=-1), self.model("coder", 50, chat=0, writing=0, coding=3), self.model("small", 50, chat=-5, coding=-5)])
+        best = lambda: self.last("plan")["choice"]["model"]
+        self.assertEqual(self.last("for", "editor", "coding")["state"], "noted")
+        self.assertEqual(best(), "coder")
+        self.last("for", "editor", "chat", "writing")            # it changed its mind
+        self.assertEqual(best(), "talker")
+        needs = self.home / "needs.json"
+        needs.write_text(re.sub(r'"said":"[^"]*"', '"said":"2020-01-01"', needs.read_text()))
+        self.assertEqual(best(), "coder")                         # long gone: a good all-rounder again
+
+    def test_a_need_nobody_scores_is_refused(self):
+        code, lines = self.run_up("for", "editor", "cooking")
+        self.assertEqual(code, 1)
+        self.assertIn("chat, writing, images, coding, agents, reasoning", lines[-1]["error"])
+        self.assertEqual(self.run_up("for", "editor")[0], 1)
+        self.assertFalse((self.home / "needs.json").exists())
+
+    def test_the_offer_says_what_is_better_about_it(self):
+        old, small = self.model("old", 50, chat=1, images=1), self.model("small", 50, chat=-5)
+        self.publish([old, small])
+        self.last("install", "--yes")
+        self.publish([self.model("new", 50, chat=2, images=1, coding=1), old, small], issued="2026-02-01")
+        self.assertEqual(self.last("check")["better_at"], "chat and coding")
+
+    def test_a_little_better_is_not_worth_a_download(self):
+        old, small = self.model("old", 50, chat=1), self.model("small", 50, chat=-5)
+        self.publish([old, small])
+        self.last("install", "--yes")
+        self.publish([self.model("new", 50, chat=1.2), old, small], issued="2026-02-01")
+        self.assertEqual(self.last("check")["state"], "current")
+        self.publish([self.model("new", 50, chat=3), small], issued="2026-03-01")      # and `old` has left the list
+        self.assertEqual(self.last("check")["model"], "new")
 
     def test_replacing_keeps_the_old_model_working_until_the_new_one_answers(self):
         old = self.offer(60, 12 * MB)

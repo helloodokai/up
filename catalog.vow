@@ -1,20 +1,21 @@
-// The model list: what it says, and which models it suggests for a machine. Pure.
+// The model list: what it says. Pure.
+
+import "skills";
 
 pub struct File { url: str, bytes: i64, sha256: str, }
 
-// mmproj is the part that reads images; bytes 0 means the model is text only.
-pub struct Model { id: str, name: str, files: List[File], mmproj: File, }
+// mmproj is the part that reads images; bytes 0 means the model is text only. `family` is the same for every size of one
+// model. `reads` is how many bytes it reads for each token, which decides how fast it is.
+pub struct Model { id: str, name: str, family: str, files: List[File], mmproj: File, reads: i64, scores: Skills, }
 
 pub struct Engine { build: str, macos_arm64: File, }
-
-// A rule fits a machine that has everything it asks for. `ladder` is best quality first.
-pub struct Rule { apple: bool, min_ram_gb: i64, gpu_gb: i64, min_speed: i64, ladder: List[str], }
 
 // What runs together: enough to start again with no model list and no network.
 pub struct Setup { engine: Engine, embedding: Model, main: Model, }
 
-// `issued` is a date; an older list never replaces a newer one.
-pub struct Catalog { issued: str, engine: Engine, embedding: Model, models: List[Model], rules: List[Rule], }
+// `issued` is a date; an older list never replaces a newer one. The last model runs nearly anywhere. The list also has
+// `rules`, for copies of up from before it had scores.
+pub struct Catalog { issued: str, engine: Engine, embedding: Model, models: List[Model], }
 
 // `speed` is how fast the memory is, in GB a second: it decides how fast a model answers. 0 is not known.
 pub struct Machine { chip: str, apple: bool, ram_gb: i64, gpu_gb: i64, speed: i64, }
@@ -25,12 +26,12 @@ pub fn no_setup() -> Setup {
     return Setup { engine: Engine { build: "", macos_arm64: no_file(), }, embedding: no_model(), main: no_model(), };
 }
 
-fn no_model() -> Model { return Model { id: "", name: "", files: list(File), mmproj: no_file(), }; }
+pub fn no_model() -> Model { return Model { id: "", name: "", family: "", files: list(File), mmproj: no_file(), reads: 0, scores: no_skills(), }; }
 
 pub fn parse_catalog(text: str) -> Catalog
   example parse_catalog("{\"issued\": \"2026-12-23\"}").issued == "2026-12-23"
   example parse_catalog("{\"models\": [{\"id\": \"a\", \"files\": [{\"bytes\": 7}]}]}").models[0].files[0].bytes == 7
-  example parse_catalog("{\"rules\": [{\"ladder\": [\"a\", \"b\"]}]}").rules[0].ladder.len == 2
+  example parse_catalog("{\"models\": [{\"scores\": {\"coding\": 0.5}}], \"rules\": []}").models[0].scores.coding == 0.5
   example parse_catalog("").models.len == 0
 {
     return from_json(text, Catalog {
@@ -38,7 +39,6 @@ pub fn parse_catalog(text: str) -> Catalog
         engine: Engine { build: "", macos_arm64: no_file(), },
         embedding: no_model(),
         models: list(Model),
-        rules: list(Rule),
     });
 }
 
@@ -72,27 +72,4 @@ pub fn find_model(c: Catalog, id: str) -> Model
         if m.id == id { return m; }
     }
     return no_model();
-}
-
-fn fits(r: Rule, m: Machine) -> bool
-  example fits(Rule { apple: true, min_ram_gb: 32, gpu_gb: 0, min_speed: 0, ladder: list(str), }, Machine { chip: "", apple: true, ram_gb: 32, gpu_gb: 0, speed: 0, })
-  example not fits(Rule { apple: true, min_ram_gb: 32, gpu_gb: 0, min_speed: 0, ladder: list(str), }, Machine { chip: "", apple: true, ram_gb: 31, gpu_gb: 0, speed: 0, })
-  example not fits(Rule { apple: true, min_ram_gb: 0, gpu_gb: 0, min_speed: 0, ladder: list(str), }, Machine { chip: "", apple: false, ram_gb: 64, gpu_gb: 0, speed: 0, })
-  example not fits(Rule { apple: false, min_ram_gb: 32, gpu_gb: 16, min_speed: 0, ladder: list(str), }, Machine { chip: "", apple: false, ram_gb: 128, gpu_gb: 12, speed: 0, })
-  example not fits(Rule { apple: true, min_ram_gb: 32, gpu_gb: 0, min_speed: 270, ladder: list(str), }, Machine { chip: "", apple: true, ram_gb: 36, gpu_gb: 0, speed: 150, })
-  example fits(Rule { apple: true, min_ram_gb: 32, gpu_gb: 0, min_speed: 270, ladder: list(str), }, Machine { chip: "", apple: true, ram_gb: 36, gpu_gb: 0, speed: 270, })
-  example fits(Rule { apple: false, min_ram_gb: 32, gpu_gb: 16, min_speed: 0, ladder: list(str), }, Machine { chip: "", apple: false, ram_gb: 128, gpu_gb: 16, speed: 0, })
-{
-    return (not r.apple or m.apple) and m.ram_gb >= r.min_ram_gb and m.gpu_gb >= r.gpu_gb and m.speed >= r.min_speed;
-}
-
-// The models to try on this machine, best quality first: the first rule that fits wins.
-pub fn ladder_for(c: Catalog, m: Machine) -> List[str]
-  example ladder_for(parse_catalog("{\"rules\": [{\"min_ram_gb\": 32, \"ladder\": [\"big\"]}, {\"ladder\": [\"small\"]}]}"), Machine { chip: "", apple: true, ram_gb: 8, gpu_gb: 0, speed: 0, }) == list_of(["small"])
-  example ladder_for(parse_catalog("{\"rules\": [{\"min_ram_gb\": 32, \"ladder\": [\"big\"]}, {\"ladder\": [\"small\"]}]}"), Machine { chip: "", apple: true, ram_gb: 36, gpu_gb: 0, speed: 0, }) == list_of(["big"])
-{
-    for r in c.rules {
-        if fits(r, m) { return r.ladder; }
-    }
-    return list(str);
 }

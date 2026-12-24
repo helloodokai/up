@@ -1,0 +1,237 @@
+// Which models to try on a machine, best first. Pure. The research asks this same code (`up ladder`), so what it
+// promises about a list is what people get.
+
+import "catalog";
+import "choose";
+import "download";
+import "skills";
+
+const GIB: f64 = 1_073_741_824.0;
+const OTHER_APPS: f64 = 18_000_000_000.0;   // macOS, Chrome and two more apps, as measured on a busy Mac: 6 + 10 + 2 GB
+const CARD_KEEPS: f64 = 1_500_000_000.0;    // what the screen and the conversation take on a graphics card
+const PC_MEMORY: f64 = 60.0;                // GB a second, an ordinary PC's own memory
+
+// To take the place of the model there is: ahead by this much overall, and behind by less than this at everything wanted.
+const LEAD: f64 = 0.15;
+const SLIP: f64 = 0.25;
+
+const TRIES: i64 = 3;                       // models to try before the last resort; each may be a big download
+
+pub fn needs(m: Model) -> i64 { return size_all(all_files(m)); }
+
+fn mac_room(ram: f64) -> f64
+  example mac_room(38_000_000_000.0) == 20_000_000_000.0
+  example mac_room(16_000_000_000.0) == 8_000_000_000.0
+{
+    return if ram / 2.0 > ram - OTHER_APPS { ram / 2.0 } else { ram - OTHER_APPS };
+}
+
+// The most the models may take and leave other apps their room. Small machines share in halves.
+fn room_on(m: Machine) -> f64
+  example room_on(card(16, 600)) - room_on(mac(32, 100)) < 16.0 * GIB
+  example room_on(card(16, 600)) - room_on(mac(32, 100)) > 14.0 * GIB
+{
+    let card = if m.gpu_gb > 0 { m.gpu_gb as f64 * GIB - CARD_KEEPS } else { 0.0 };
+    return mac_room(m.ram_gb as f64 * GIB) + card;
+}
+
+// Tokens a second, before anything is downloaded. Most of a token's time goes on reading the model from memory, at 0.7
+// of the speed its maker gives, and 5 ms on the rest. A graphics card gets 0.75 and 2 ms, and what does not fit on it is
+// read from the PC's own memory. The examples are published llama.cpp results; README.md says whose.
+pub fn speed_on(m: Model, on: Machine) -> f64
+  example near(speed_on(reading(3750), mac(8, 68)), 14.2)
+  example near(speed_on(reading(3750), mac(16, 100)), 21.9)
+  example near(speed_on(reading(3750), mac(16, 120)), 24.1)
+  example near(speed_on(reading(3750), mac(32, 200)), 36.4)
+  example near(speed_on(reading(3750), mac(24, 273)), 50.7)
+  example near(speed_on(reading(3750), mac(36, 300)), 56.6)
+  example near(speed_on(reading(3750), mac(48, 546)), 83.1)
+  example near(speed_on(reading(3750), mac(64, 800)), 94.3)
+  example near(speed_on(reading(3480), mac(48, 307)), 59.9)
+  example near(speed_on(reading(16930), mac(48, 307)), 10.0)
+  example near(speed_on(reading(14920), mac(128, 546)), 28.5)
+  example near(speed_on(reading(16930), card(24, 936)), 44.5)
+  example near(speed_on(reading(6540), card(16, 288)), 34.8)
+  example near(speed_on(reading(5380), card(11, 616)), 71.5)
+  example speed_on(sized(14, 2), card(16, 600)) > 3.0 * speed_on(sized(28, 4), card(16, 600))
+  example speed_on(sized(14, 2), mac(36, 0)) == 0.0
+{
+    if on.speed == 0 or m.reads == 0 { return 0.0; }
+    let gb = m.reads as f64 / 1_000_000_000.0;
+    if on.gpu_gb == 0 { return 1.0 / (gb / (on.speed as f64 * 0.7) + 0.005); }
+    let fits = (on.gpu_gb as f64 * GIB - CARD_KEEPS) / needs(m) as f64;
+    let there = if fits < 1.0 { fits } else { 1.0 };
+    return 1.0 / (gb * (there / (on.speed as f64 * 0.75) + (1.0 - there) / (PC_MEMORY * 0.6)) + 0.002);
+}
+
+struct Runner { id: str, family: str, scores: Skills, quality: f64, speed: f64, tier: i64, }
+
+fn tier(speed: f64) -> i64
+  example tier(30.0) == 0
+  example tier(20.0) == 1
+  example tier(19.0) == 2
+{
+    return if speed >= QUICK { 0 } else if speed >= COMFORTABLE { 1 } else { 2 };
+}
+
+// Of two as good, the quicker.
+fn goes_first(a: Runner, b: Runner) -> bool {
+    if a.tier != b.tier { return a.tier < b.tier; }
+    if a.quality != b.quality { return a.quality > b.quality; }
+    return a.speed > b.speed;
+}
+
+fn clearly_ahead(new: Skills, old: Skills, wants: Skills) -> bool
+  example clearly_ahead(all_round(), no_skills(), all_round())
+  example not clearly_ahead(no_skills(), no_skills(), all_round())
+  example not clearly_ahead(adding(no_skills(), list_of(["chat"]), 9.0), adding(no_skills(), list_of(["coding"]), 1.0), all_round())
+{
+    if quality(new, wants) - quality(old, wants) < LEAD { return false; }
+    for u in all_skills() {
+        if at(wants, u) > 0.0 and at(new, u) <= at(old, u) - SLIP { return false; }
+    }
+    return true;
+}
+
+// Clearly better, and at least comfortable: being quick is not worth a clearly worse model.
+fn clearly_better(new: Runner, old: Runner, wants: Skills) -> bool {
+    return (new.tier < 2 or old.tier == 2) and clearly_ahead(new.scores, old.scores, wants);
+}
+
+fn listed(names: List[str], name: str) -> bool
+  example listed(list_of(["a", "b"]), "b")
+  example not listed(list(str), "b")
+{
+    for n in names {
+        if n == name { return true; }
+    }
+    return false;
+}
+
+// Every model with room to run, best first: one size of each, and whichever there is already.
+fn runners(c: Catalog, on: Machine, wants: Skills, has: str, pace: f64) -> List[Runner] {
+    let last = c.models[c.models.len - 1].id;
+    var all = list(Runner);
+    for m in c.models {
+        let speed = speed_on(m, on) * pace;
+        let t = tier(speed);
+        if (needs(m) + needs(c.embedding)) as f64 <= room_on(on) and (t < 2 or m.id == last) {
+            all.push(Runner { id: m.id, family: m.family, scores: m.scores, quality: quality(m.scores, wants), speed: speed, tier: t, });
+        }
+    }
+    all.sort_by(goes_first);
+    var out = list(Runner);
+    var seen = list(str);
+    for r in all {
+        if r.id == has or not listed(seen, r.family) { out.push(r); }
+        seen.push(r.family);
+    }
+    return out;
+}
+
+// Quick ones come first, but for the best comfortable one that is clearly better than the best of them. Only one: when
+// that turns out slower than it should be, so would the others.
+fn worth_the_wait(sorted: List[Runner], wants: Skills) -> List[Runner] {
+    if sorted.len == 0 { return sorted; }
+    for r in sorted {
+        if r.tier == 1 and clearly_better(r, sorted[0], wants) {
+            var out = list_of([r]);
+            for other in sorted {
+                if other.id != r.id { out.push(other); }
+            }
+            return out;
+        }
+    }
+    return sorted;
+}
+
+// The one there is keeps its place until another is clearly better: nobody downloads 15 GB over a wobble in the scores.
+fn keeping(sorted: List[Runner], has: str, wants: Skills) -> List[Runner] {
+    var out = list(Runner);
+    var rest = list(Runner);
+    for old in sorted {
+        if old.id == has {
+            for r in sorted {
+                if r.id != has and clearly_better(r, old, wants) { out.push(r); } else if r.id != has { rest.push(r); }
+            }
+            out.push(old);
+            for r in rest { out.push(r); }
+            return out;
+        }
+    }
+    return sorted;
+}
+
+// The models to try here, best first. The last on the list is the last resort, and nothing is tried after it. `has` is
+// the model there is, "" for none; `pace` is how much faster this machine really runs than `speed_on` says.
+pub fn ladder(c: Catalog, on: Machine, wants: Skills, has: str, pace: f64) -> List[str]
+  example ladder(three(), mac(36, 270), all_round(), "", 1.0) == list_of(["good", "small"])
+  example ladder(three(), mac(64, 400), all_round(), "", 1.0) == list_of(["huge", "good", "small"])
+  example ladder(three(), mac(16, 100), all_round(), "", 1.0) == list_of(["small"])
+  example ladder(three(), mac(4, 100), all_round(), "", 1.0) == list(str)
+  example ladder(three(), mac(64, 100), all_round(), "", 1.0) == list_of(["huge", "small"])
+  example ladder(three(), mac(64, 100), all_round(), "small", 1.0) == list_of(["huge", "good", "small"])
+  example ladder(three(), mac(64, 60), all_round(), "", 1.0) == list_of(["small"])
+  example ladder(three(), mac(64, 100), all_round(), "good", 1.0) == list_of(["huge", "good", "small"])
+  example ladder(three(), mac(64, 100), all_round(), "", 1.5) == list_of(["huge", "good", "small"])
+  example ladder(parse_catalog(""), mac(36, 270), all_round(), "", 1.0) == list(str)
+{
+    var out = list(str);
+    if c.models.len == 0 { return out; }
+    let last = c.models[c.models.len - 1].id;
+    for r in keeping(worth_the_wait(runners(c, on, wants, has, pace), wants), has, wants) {
+        if r.id == last { out.push(last); return out; }
+        if out.len < TRIES { out.push(r.id); }
+    }
+    return out;
+}
+
+// The same models, with how quick each has to be to stop there: comfortable will do when it is clearly better than the next.
+pub fn rungs(c: Catalog, ids: List[str], wants: Skills) -> List[Rung]
+  example rungs(three(), list_of(["good", "small"]), all_round())[0].enough == COMFORTABLE
+  example rungs(three(), list_of(["small", "good"]), all_round())[0].enough == QUICK
+{
+    var out = list(Rung);
+    for i in 0..ids.len {
+        let next = if i + 1 < ids.len { ids[i + 1] } else { ids[i] };
+        let wins = clearly_ahead(find_model(c, ids[i]).scores, find_model(c, next).scores, wants);
+        out.push(Rung { model: ids[i], enough: if wins { COMFORTABLE } else { QUICK }, });
+    }
+    return out;
+}
+
+// What a new model is clearly better at, in words: "coding and images". "" when it is a little better all round.
+pub fn better_at(new: Skills, old: Skills, wants: Skills) -> str
+  example better_at(all_round(), no_skills(), adding(no_skills(), list_of(["coding", "agents"]), 1.0)) == "coding"
+  example better_at(all_round(), no_skills(), all_round()) == "chat, images, coding and reasoning"
+  example better_at(all_round(), no_skills(), adding(no_skills(), list_of(["coding", "chat"]), 1.0)) == "chat and coding"
+  example better_at(no_skills(), all_round(), all_round()) == ""
+{
+    var found = list(str);
+    for u in all_skills() {
+        if at(wants, u) > 0.0 and at(new, u) - at(old, u) >= SLIP { found.push(u); }
+    }
+    if found.len < 2 { return found.join(""); }
+    let end = found.pop();
+    return f"{found.join(", ")} and {end}";
+}
+
+// --- made up, for the examples ---
+
+fn mac(ram_gb: i64, speed: i64) -> Machine { return Machine { chip: "", apple: true, ram_gb: ram_gb, gpu_gb: 0, speed: speed, }; }
+
+fn card(gb: i64, speed: i64) -> Machine { return Machine { chip: "", apple: false, ram_gb: 32, gpu_gb: gb, speed: speed, }; }
+
+fn reading(mb: i64) -> Model { return parse_catalog(f"\{\"embedding\": \{\"files\": [\{\"bytes\": {mb}000000}], \"reads\": {mb}000000}}").embedding; }
+
+// Within a third of what somebody measured.
+fn near(guess: f64, measured: f64) -> bool { return guess > measured / 1.34 and guess < measured * 1.34; }
+
+fn sized(gb: i64, reads_gb: i64) -> Model {
+    let text = f"\{\"files\": [\{\"bytes\": {gb}000000000}], \"reads\": {reads_gb}000000000}";
+    return parse_catalog(f"\{\"embedding\": {text}}").embedding;
+}
+
+fn three() -> Catalog {
+    return parse_catalog("{\"models\": [{\"id\": \"huge\", \"family\": \"h\", \"files\": [{\"bytes\": 36000000000}], \"reads\": 3000000000, \"scores\": {\"chat\": 2}}, {\"id\": \"good\", \"family\": \"g\", \"files\": [{\"bytes\": 14000000000}], \"reads\": 2000000000, \"scores\": {\"chat\": 1}}, {\"id\": \"small\", \"family\": \"s\", \"files\": [{\"bytes\": 3000000000}], \"reads\": 1000000000}]}");
+}

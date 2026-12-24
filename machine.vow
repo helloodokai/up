@@ -5,35 +5,38 @@ import "catalog";
 const GB: i64 = 1_073_741_824;
 
 // Memory speed in GB a second, from Apple's figures: the slowest one sold under that name. A chip newer than
-// these counts as the newest known. research/machines.py makes the list for these same numbers.
+// these counts as the newest known. research/machines.py has the same numbers.
 fn mac_speed(chip: str) -> i64
   example mac_speed("Apple M1") == 68
-  example mac_speed("Apple M2") == 100
-  example mac_speed("Apple M4") == 100
-  example mac_speed("Apple M5") == 150
-  example mac_speed("Apple M3 Pro") == 150
+  example mac_speed("Apple M3") == 100
+  example mac_speed("Apple M4") == 120
+  example mac_speed("Apple M6") == 154
   example mac_speed("Apple M2 Pro") == 200
-  example mac_speed("Apple M4 Pro") == 270
-  example mac_speed("Apple M3 Max") == 270
-  example mac_speed("Apple M4 Max") == 400
+  example mac_speed("Apple M3 Pro") == 150
+  example mac_speed("Apple M4 Pro") == 273
+  example mac_speed("Apple M9 Pro") == 307
+  example mac_speed("Apple M1 Max") == 400
+  example mac_speed("Apple M3 Max") == 300
+  example mac_speed("Apple M4 Max") == 410
+  example mac_speed("Apple M5 Max") == 460
   example mac_speed("Apple M2 Ultra") == 800
-  example mac_speed("Apple M9 Pro") == 270
+  example mac_speed("Apple M5 Ultra") == 1228
   example mac_speed("Intel(R) Core(TM) i9") == 0
 {
     let parts = words(chip);
     if parts.len < 2 or parts[0] != "Apple" { return 0; }
     let made = parse_i64(parts[1].replace("M", ""), 1);
     let kind = if parts.len > 2 { parts[2] } else { "" };
-    if kind == "Ultra" { return 800; }
-    if kind == "Max" { return if made == 3 { 270 } else { 400 }; }
-    if kind == "Pro" { return if made >= 4 { 270 } else if made == 3 { 150 } else { 200 }; }
-    return if made >= 5 { 150 } else if made >= 2 { 100 } else { 68 };
+    if kind == "Ultra" { return if made >= 5 { 1228 } else { 800 }; }
+    if kind == "Max" { return if made >= 5 { 460 } else if made == 4 { 410 } else if made == 3 { 300 } else { 400 }; }
+    if kind == "Pro" { return if made >= 5 { 307 } else if made == 4 { 273 } else if made == 3 { 150 } else { 200 }; }
+    return if made >= 5 { 154 } else if made == 4 { 120 } else if made >= 2 { 100 } else { 68 };
 }
 
 // From `sysctl -n machdep.cpu.brand_string hw.memsize`. On Apple chips the graphics memory is the
 // main memory, so there is no separate figure for it.
 pub fn parse_mac(answer: str) -> Machine
-  example parse_mac("Apple M3 Max\n38654705664\n") == Machine { chip: "Apple M3 Max", apple: true, ram_gb: 36, gpu_gb: 0, speed: 270, }
+  example parse_mac("Apple M3 Max\n38654705664\n") == Machine { chip: "Apple M3 Max", apple: true, ram_gb: 36, gpu_gb: 0, speed: 300, }
   example parse_mac("Intel(R) Core(TM) i9\n17179869184\n") == Machine { chip: "Intel(R) Core(TM) i9", apple: false, ram_gb: 16, gpu_gb: 0, speed: 0, }
   example parse_mac("Apple M1\n?").ram_gb == 0
   example parse_mac("") == Machine { chip: "", apple: false, ram_gb: 0, gpu_gb: 0, speed: 0, }

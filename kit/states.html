@@ -14,7 +14,7 @@
     choice: { model: "qwen4-35b-q4", name: "Qwen4 35B (4-bit)", vision: true, download_bytes: 36.7e9 }, ...more });
   const model = (done) => ({ state: "downloading", step: "model", model: "qwen4-35b-q4", done_bytes: done, total_bytes: 36.08e9 });
   const ready = { state: "ready", model: "gemma4-26b-q4", name: "Gemma 4 26B (4-bit)", vision: true, tokens_per_sec: 74, slow: false };
-  const better = { state: "better", model: "qwen4-35b-q4", name: "Qwen4 35B (4-bit)", vision: true, download_bytes: 22e9, replaces: ready.name, enough_disk: true };
+  const better = { state: "better", model: "qwen4-35b-q4", name: "Qwen4 35B (4-bit)", vision: true, better_at: "coding and reasoning", download_bytes: 22e9, replaces: ready.name, enough_disk: true };
   const STATES = {
     offer: [{ state: "not_installed", downloaded_bytes: 0 }, plan()],
     paused: [{ state: "not_installed", downloaded_bytes: 14e9 }, plan({ choice: { ...plan().choice, download_bytes: 22e9 } })],

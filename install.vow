@@ -85,9 +85,9 @@ fn keep_choice(home: str, s: Setup, trials: List[Trial], ram_gb: i64) -> str use
 
 // "" when a model is installed and running, otherwise why not.
 pub fn install(home: str, c: Catalog, m: Machine) -> str uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
-    let choice = choose_for(c, m);
+    let choice = choose_for(home, c, m);
     if choice.problem != "" { return choice.problem; }
-    let ladder = choice.ladder;
+    let ladder = rungs(c, choice.ladder, wanted(home));
     let first = basics(c);
     if not room_for(home, first) { return "There is not enough free disk space"; }
     let problem = fetch_all(home, first, "engine", "");
@@ -148,7 +148,7 @@ fn try_in_place(home: str, new: Setup, was: Installed, ram_gb: i64) -> str uses 
 // The embedding model stays: another one would make every index an app has saved useless.
 pub fn replace_with(home: str, c: Catalog, m: Machine, id: str) -> str uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
     let was = read_installed(home);
-    if better_model(home, c, m, was.setup.main.id) != id { return "That model is not on offer for this machine"; }
+    if better_model(home, c, m, was.setup.main, was.speed).id != id { return "That model is not on offer for this machine"; }
     let was_running = both_up(home, read_running(home));
     let new = Setup { engine: c.engine, embedding: was.setup.embedding, main: find_model(c, id), };
     let files = files_for(home, c, new.main);

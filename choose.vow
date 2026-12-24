@@ -1,8 +1,11 @@
 // Which model to keep, from how fast each one really ran here. Pure.
 
 // Tokens a second that feel quick, and the least that is still comfortable.
-const QUICK: f64 = 30.0;
-const COMFORTABLE: f64 = 20.0;
+pub const QUICK: f64 = 30.0;
+pub const COMFORTABLE: f64 = 20.0;
+
+// A model to try, and the speed at which to stop looking further.
+pub struct Rung { model: str, enough: f64, }
 
 // speed 0 means the model would not run on this machine.
 pub struct Trial { model: str, speed: f64, }
@@ -41,22 +44,33 @@ fn fastest(trials: List[Trial]) -> Trial
     return best;
 }
 
-// `ladder` is best quality first and `trials` are its first models, in the same order. Stop at the first
-// quick one. When none is quick keep the best comfortable one, and failing that the fastest.
-pub fn next_step(ladder: List[str], trials: List[Trial]) -> Next
+fn found_enough(ladder: List[Rung], trials: List[Trial]) -> bool
   requires trials.len <= ladder.len
-  example next_step(list_of(["a", "b"]), list(Trial)) == Next.Try("a")
-  example next_step(list_of(["a", "b"]), list_of([Trial { model: "a", speed: 30.0, }])) == Next.Keep("a")
-  example next_step(list_of(["a", "b"]), list_of([Trial { model: "a", speed: 29.9, }])) == Next.Try("b")
-  example next_step(list_of(["a", "b"]), list_of([Trial { model: "a", speed: 21.0, }, Trial { model: "b", speed: 28.0, }])) == Next.Keep("a")
-  example next_step(list_of(["a", "b"]), list_of([Trial { model: "a", speed: 21.0, }, Trial { model: "b", speed: 31.0, }])) == Next.Keep("b")
-  example next_step(list_of(["a", "b"]), list_of([Trial { model: "a", speed: 4.0, }, Trial { model: "b", speed: 9.0, }])) == Next.Keep("b")
-  example next_step(list_of(["a"]), list_of([Trial { model: "a", speed: 0.0, }])) == Next.NothingRuns
-  example next_step(list(str), list(Trial)) == Next.NothingRuns
+{
+    for i in 0..trials.len {
+        if trials[i].speed >= ladder[i].enough { return true; }
+    }
+    return false;
+}
+
+// `ladder` is best first and `trials` are its first models, in the same order. Stop at the first that is quick enough.
+// Of those tried keep the first quick one, or else the first comfortable one, and failing that the fastest.
+pub fn next_step(ladder: List[Rung], trials: List[Trial]) -> Next
+  requires trials.len <= ladder.len
+  example next_step(rungs_at(QUICK), list(Trial)) == Next.Try("a")
+  example next_step(rungs_at(QUICK), list_of([Trial { model: "a", speed: 30.0, }])) == Next.Keep("a")
+  example next_step(rungs_at(QUICK), list_of([Trial { model: "a", speed: 29.9, }])) == Next.Try("b")
+  example next_step(rungs_at(COMFORTABLE), list_of([Trial { model: "a", speed: 20.0, }])) == Next.Keep("a")
+  example next_step(rungs_at(COMFORTABLE), list_of([Trial { model: "a", speed: 19.9, }])) == Next.Try("b")
+  example next_step(rungs_at(QUICK), list_of([Trial { model: "a", speed: 21.0, }, Trial { model: "b", speed: 28.0, }])) == Next.Keep("a")
+  example next_step(rungs_at(QUICK), list_of([Trial { model: "a", speed: 21.0, }, Trial { model: "b", speed: 31.0, }])) == Next.Keep("b")
+  example next_step(rungs_at(QUICK), list_of([Trial { model: "a", speed: 4.0, }, Trial { model: "b", speed: 9.0, }])) == Next.Keep("b")
+  example next_step(list_of([Rung { model: "a", enough: QUICK, }]), list_of([Trial { model: "a", speed: 0.0, }])) == Next.NothingRuns
+  example next_step(list(Rung), list(Trial)) == Next.NothingRuns
 {
     let quick = first_at_least(trials, QUICK);
     if quick != "" { return Next.Keep(quick); }
-    if trials.len < ladder.len { return Next.Try(ladder[trials.len]); }
+    if trials.len < ladder.len and not found_enough(ladder, trials) { return Next.Try(ladder[trials.len].model); }
     let comfortable = first_at_least(trials, COMFORTABLE);
     if comfortable != "" { return Next.Keep(comfortable); }
     let best = fastest(trials);
@@ -86,3 +100,5 @@ pub fn speed_of(trials: List[Trial], model: str) -> f64
     }
     return 0.0;
 }
+
+fn rungs_at(enough: f64) -> List[Rung] { return list_of([Rung { model: "a", enough: enough, }, Rung { model: "b", enough: enough, }]); }
