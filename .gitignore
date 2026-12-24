@@ -5,3 +5,4 @@ vow/
 window/up/ui/up.js
 window/up/ui/vow.d.ts
 window/up/icon.png
+__pycache__/
