@@ -70,7 +70,7 @@ fn shared_args(port: i64, ram_gb: i64) -> str
 }
 
 fn main_args(dir: str, m: Model, port: i64, ram_gb: i64) -> str
-  example main_args("/m", Model { id: "a", name: "A", files: list_of([File { url: "x/a.gguf", bytes: 1, sha256: "", }]), mmproj: no_file(), }, 81, 36).starts_with("-m '/m/a.gguf' --host")
+  example main_args("/m", parse_catalog("{\"embedding\": {\"files\": [{\"url\": \"x/a.gguf\"}]}}").embedding, 81, 36).starts_with("-m '/m/a.gguf' --host")
 {
     var images = "";
     if has_vision(m) { images = f" --mmproj {shell_quote(f"{dir}/{file_name(m.mmproj)}")}"; }
@@ -78,7 +78,7 @@ fn main_args(dir: str, m: Model, port: i64, ram_gb: i64) -> str
 }
 
 fn embedding_args(dir: str, m: Model, port: i64, ram_gb: i64) -> str
-  example embedding_args("/m", Model { id: "a", name: "A", files: list_of([File { url: "x/a.gguf", bytes: 1, sha256: "", }]), mmproj: no_file(), }, 81, 9).ends_with("-c 2048 --sleep-idle-seconds 300")
+  example embedding_args("/m", parse_catalog("{\"embedding\": {\"files\": [{\"url\": \"x/a.gguf\"}]}}").embedding, 81, 9).ends_with("-c 2048 --sleep-idle-seconds 300")
 {
     return f"-m {shell_quote(f"{dir}/{file_name(m.files[0])}")} --embedding {shared_args(port, SMALL_RAM_GB)} -c 2048{sleep_args(ram_gb)}";
 }

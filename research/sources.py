@@ -1,39 +1,57 @@
-"""Where the research comes from: Epoch AI and Arena for quality, Hugging Face for files, GitHub for llama.cpp."""
-import csv, datetime, io, json, re, tarfile, time, urllib.error, urllib.parse, urllib.request
+"""Fetches what the research uses: results from Epoch AI, Arena, Hugging Face and the makers of the models, model files
+from Hugging Face, and llama.cpp from GitHub."""
+import csv, datetime, hashlib, io, json, pathlib, re, tarfile, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-import pick
+import gguf, pick
 
-EPOCH = "https://epoch.ai/data/eci_scores.csv"                  # many tests of reasoning and knowledge, in one index
-ARENA = "https://datasets-server.huggingface.co/filter"        # people choosing between two answers without knowing whose
-ARENA_BOARDS = {"chat": "text", "images": "vision", "coding": "webdev"}
 HF = "https://huggingface.co"
 PUBLISHER = "unsloth"          # one maker of GGUF files, quick with new models and careful with the small sizes
+EPOCH = "https://epoch.ai/data/eci_scores.csv"                  # many tests of reasoning and knowledge, in one index
+ARENA = "https://datasets-server.huggingface.co/filter"        # people choosing between two answers without knowing whose
+ARENA_BOARDS = {"chat": ("text_style_control", "overall", "rating"), "writing": ("text_style_control", "creative_writing", "rating"),
+                "images": ("vision_style_control", "overall", "rating"), "coding": ("webdev", "overall", "rating"),
+                "agents": ("agent_task_outcome", "overall", "index_score"),
+                # not skills of their own, but without them the estimates for small models swing when one model more is tested
+                "languages": ("text_style_control", "non_english", "rating"), "facts": ("text_factuality", "overall", "rating"),
+                "documents": ("vision_style_control", "ocr", "rating")}
+HF_BOARDS = {"mmlu-pro": "TIGER-Lab/MMLU-Pro", "gpqa": "Idavidrein/gpqa", "aime 2026": "MathArena/aime_2026", "mmmu-pro": "MMMU/MMMU_Pro",
+             "ifbench": "allenai/IFBench_test", "swe-bench verified": "SWE-bench/SWE-bench_Verified", "swe-bench pro": "ScaleAI/SWE-bench_Pro",
+             "terminal-bench 2.0": "harborframework/terminal-bench-2.0", "terminal-bench 2.1": "harborframework/terminal-bench-2.1",
+             "hle": "cais/hle", "deepswe": "datacurve/deep-swe", "parsebench": "llamaindex/ParseBench"}
 LLAMA = "https://api.github.com/repos/ggml-org/llama.cpp/releases"
 MAC = r"llama-b\d+-bin-macos-arm64\.tar\.gz"
+CACHE = pathlib.Path.home() / ".cache" / "up-research"          # the starts of model files, which never change
+STEP = 4 << 20
+TRIES = 5
+WAIT = 25          # seconds before asking again: Arena's server sometimes never answers
 
 
-def get(url):
-    request = urllib.request.Request(url, headers={"User-Agent": "up-list-research"})
-    with urllib.request.urlopen(request, timeout=60) as answer: return answer.read()
+def get(url, **headers):
+    """Waits and asks again when a site is busy or says to slow down."""
+    for wait in [2 ** n for n in range(1, TRIES)] + [None]:
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "up-list-research", **headers}), timeout=WAIT) as answer:
+                return answer.read()
+        except (urllib.error.URLError, TimeoutError) as e:
+            if wait is None or getattr(e, "code", 500) < 429: raise
+            time.sleep(wait)
 
 
-def get_json(url, tries=3):
-    try: return json.loads(get(url))
-    except (urllib.error.URLError, TimeoutError) as e:
-        if tries == 1 or getattr(e, "code", 500) < 500: raise
-        time.sleep(2)
-        return get_json(url, tries - 1)
+def get_json(url): return json.loads(get(url))
 
 
-def arena(board):
+# --- results ---
+
+def arena(board, category, figure):
     """{model name: rating}, open models only."""
     def page(offset):
+        where = f"\"license\"<>'Proprietary' AND \"category\"='{category}'"
         return get_json(f"{ARENA}?" + urllib.parse.urlencode({"dataset": "lmarena-ai/leaderboard-dataset", "config": board, "split": "latest",
-                                                             "where": "\"category\"='overall'", "offset": offset, "length": 100}))
+                                                             "where": where, "offset": offset, "length": 100}))
     first = page(0)
     rows = first["rows"] + [r for offset in range(100, first["num_rows_total"], 100) for r in page(offset)["rows"]]
-    return {r["row"]["model_name"]: r["row"]["rating"] for r in rows if r["row"]["license"] != "Proprietary"}
+    return {r["row"]["model_name"]: r["row"][figure] for r in rows}
 
 
 def epoch():
@@ -43,17 +61,36 @@ def epoch():
 
 
 def boards():
-    """{skill: {model name: score}}. Stops if one looks wrong: half the evidence would give the wrong answer."""
-    with ThreadPoolExecutor(3) as pool: found = {"reasoning": epoch(), **dict(zip(ARENA_BOARDS, pool.map(arena, ARENA_BOARDS.values())))}
-    for skill, board in found.items():
-        if len(board) < 20: raise SystemExit(f"The {skill} scores look wrong: only {len(board)} open models")
+    """{test: {model name: score}}. Stops if one looks wrong: half the evidence would give the wrong answer."""
+    with ThreadPoolExecutor(3) as pool: found = {"reasoning": epoch(), **dict(zip(ARENA_BOARDS, pool.map(lambda b: arena(*b), ARENA_BOARDS.values())))}
+    for test, board in found.items():
+        if len(board) < 20: raise SystemExit(f"The {test} scores look wrong: only {len(board)} open models")
     return found
 
 
+def hf_results():
+    """[(test, model, percent)] from Hugging Face. Not the ones a passer-by suggested and nobody has accepted."""
+    def board(test):
+        rows = get_json(f"{HF}/api/datasets/{HF_BOARDS[test]}/leaderboard")
+        return [(test, r["modelId"], r["value"]) for r in rows
+                if not r.get("pullRequest") and isinstance(r.get("value"), (int, float)) and 0 <= r["value"] <= 100]
+    return [r for test in HF_BOARDS for r in board(test)]
+
+
+def card(model):
+    """The page a maker writes about its model, "" when it keeps that to itself."""
+    try: return get(f"{HF}/{model}/raw/main/README.md").decode(errors="replace")
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403, 404): return ""
+        raise
+
+
+# --- models ---
+
 def repos():
-    """The publisher's newest models that read images and that anyone may use."""
+    """The publisher's newest models that anyone may use."""
     found = get_json(f"{HF}/api/models?author={PUBLISHER}&filter=gguf&sort=createdAt&direction=-1&limit=400&full=true")
-    return [r for r in found if r.get("pipeline_tag") in ("image-text-to-text", "any-to-any") and licence(r) in pick.LICENCES]
+    return [r for r in found if licence(r) in pick.LICENCES and base_of(r)]
 
 
 def tagged(repo, start): return next((t.rsplit(":", 1)[-1] for t in repo["tags"] if t.startswith(start)), "")
@@ -62,42 +99,57 @@ def tagged(repo, start): return next((t.rsplit(":", 1)[-1] for t in repo["tags"]
 def licence(repo): return tagged(repo, "license:")
 
 
+def base_of(repo): return tagged(repo, "base_model:")
+
+
 def base_name(repo): return repo["id"].split("/")[1].removesuffix("-GGUF")
+
+
+def reads_images(repo): return repo.get("pipeline_tag") in ("image-text-to-text", "any-to-any")
+
+
+def is_new(repo):
+    made = datetime.datetime.fromisoformat(repo["createdAt"].replace("Z", "+00:00"))
+    return (datetime.datetime.now(datetime.timezone.utc) - made).days <= 30
 
 
 def as_file(repo_id, sha, f):
     return {"url": f"{HF}/{repo_id}/resolve/{sha}/{f['path']}", "bytes": f["size"], "sha256": f["lfs"]["oid"]}
 
 
-def options_of(repo, name, skills):
+def header(file):
+    """The start of a model file: only as much as it takes, and only once."""
+    kept = CACHE / file["sha256"]
+    data = kept.read_bytes() if kept.exists() else b""
+    while not (found := gguf.parse(data, file["bytes"])):
+        data += get(file["url"], Range=f"bytes={len(data)}-{min(file['bytes'], len(data) + STEP) - 1}")
+        CACHE.mkdir(parents=True, exist_ok=True)
+        kept.write_bytes(data)
+    return found
+
+
+def options_of(repo, scores):
     """Each size of this model worth offering, with every file pinned to today's version."""
     info = get_json(f"{HF}/api/models/{repo['id']}")
     tree = get_json(f"{HF}/api/models/{repo['id']}/tree/{info['sha']}?recursive=true")
-    config = get_json(f"{HF}/{tagged(info, 'base_model:')}/raw/main/config.json")
-    chosen = {bits: found for bits in pick.QUANTS if (found := pick.files_for(tree, bits))}
-    table = pick.table_of([files for files, _ in chosen.values()])
-    out = []
-    for bits, (files, reader) in chosen.items():
-        slug = re.sub(r"[^a-z0-9.]+", "-", base_name(repo).lower())
-        out.append(pick.Option(f"{slug}-q{bits}", f"{name} ({bits}-bit)", repo["id"], skills, bits,
-                               tuple(as_file(repo["id"], info["sha"], f) for f in files), as_file(repo["id"], info["sha"], reader),
-                               table, pick.active_share(config), info["gguf"]["architecture"], licence(info)))
-    return out
+    name = base_name(repo)
+    for bits in pick.QUANTS:
+        chosen = pick.files_for(tree, bits)
+        if not chosen: continue
+        files, reader = [as_file(repo["id"], info["sha"], f) for f in chosen[0]], as_file(repo["id"], info["sha"], chosen[1])
+        yield pick.Option(f"{pick.slug(name)}-q{bits}", f"{pick.title(name)} ({bits}-bit)", repo["id"], bits, tuple(files), reader,
+                          gguf.reads([header(f) for f in files]), pick.after_squeezing(scores, bits), info["gguf"]["architecture"], licence(info))
 
 
-def research():
-    """Every option with enough published scores, and the new models still waiting for theirs."""
-    known = boards()
-    names = {pick.squash(k): k for k in known["reasoning"]}
-    judged = [(repo, pick.skills_of(base_name(repo), known)) for repo in repos()]
+def every_option(judged):
+    """Every size of the models in [(repo, scores)]."""
     def look(pair):
-        repo, skills = pair
-        name = names.get(pick.squash(base_name(repo))) or names[pick.squash(base_name(repo), sizes=False)]
-        try: return options_of(repo, name, skills)
-        except urllib.error.HTTPError as e: print(f"left out {repo['id']}: {e}"); return []
-    with ThreadPoolExecutor(6) as pool: found = pool.map(look, [p for p in judged if pick.enough(p[1])])
-    return [o for options in found for o in options], [repo for repo, skills in judged if not pick.enough(skills)]
+        try: return list(options_of(*pair))
+        except urllib.error.HTTPError as e: print(f"left out {pair[0]['id']}: {e}"); return []
+    with ThreadPoolExecutor(3) as pool: return [o for options in pool.map(look, judged) for o in options]
 
+
+# --- llama.cpp ---
 
 def newest_engine():
     """llama.cpp's newest release for Macs, as the list describes it."""
@@ -114,8 +166,3 @@ def runs(engine_entry):
         inside = b"".join(archive.extractfile(m).read() for m in archive if m.isfile() and "libllama" in m.name)
     if b"\0gemma4\0" not in inside: raise SystemExit("Could not read which models llama.cpp knows")
     return lambda architecture: b"\0" + architecture.encode() + b"\0" in inside
-
-
-def is_new(repo):
-    made = datetime.datetime.fromisoformat(repo["createdAt"].replace("Z", "+00:00"))
-    return (datetime.datetime.now(datetime.timezone.utc) - made).days <= 30

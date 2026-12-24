@@ -1,0 +1,56 @@
+// What the apps on this machine need a model for. Apps say so themselves; people are never asked.
+
+import "skills";
+import "system";
+
+const FORGET_DAYS: i64 = 60;   // an app that has not said so for this long is taken to be gone
+
+struct AppNeeds { app: str, needs: List[str], said: str, }
+
+struct Apps { apps: List[AppNeeds], }
+
+fn read_apps(home: str) -> Apps uses Fs(read) {
+    return from_json(try_read_file(f"{home}/needs.json", ""), Apps { apps: list(AppNeeds), });
+}
+
+// Each app counts the same, however many things it needs. A good all-rounder when none has said.
+fn weigh(apps: Apps, since: str) -> Skills
+  example weigh(Apps { apps: list(AppNeeds), }, "2026-01-01") == all_round()
+  example weigh(Apps { apps: list_of([AppNeeds { app: "a", needs: list_of(["chat", "writing"]), said: "2026-02-01", }, AppNeeds { app: "b", needs: list_of(["chat"]), said: "2026-02-01", }]), }, "2026-01-01") == Skills { chat: 1.5, writing: 0.5, images: 0.0, coding: 0.0, agents: 0.0, reasoning: 0.0, }
+  example weigh(Apps { apps: list_of([AppNeeds { app: "a", needs: list_of(["coding"]), said: "2025-12-31", }]), }, "2026-01-01") == all_round()
+{
+    var sum = no_skills();
+    var heard = false;
+    for a in apps.apps {
+        if a.said >= since and a.needs.len > 0 {
+            sum = adding(sum, a.needs, 1.0 / a.needs.len as f64);
+            heard = true;
+        }
+    }
+    return if heard { sum } else { all_round() };
+}
+
+pub fn wanted(home: str) -> Skills uses Fs(read), Clock { return weigh(read_apps(home), date_add_days(today_utc(), 0 - FORGET_DAYS)); }
+
+// Whether every one is something there are scores for.
+pub fn all_known(skills: List[str]) -> bool
+  example all_known(list_of(["chat", "agents"]))
+  example not all_known(list_of(["chat", "cooking"]))
+{
+    for u in skills {
+        if quality(all_ones(), adding(no_skills(), list_of([u]), 1.0)) == 0.0 { return false; }
+    }
+    return true;
+}
+
+fn all_ones() -> Skills { return adding(no_skills(), all_skills(), 1.0); }
+
+// Keeps what an app needs, in place of what it said before.
+pub fn keep_needs(home: str, app: str, skills: List[str]) uses Fs, Clock, Ffi {
+    var apps = list(AppNeeds);
+    for a in read_apps(home).apps {
+        if a.app != app { apps.push(a); }
+    }
+    apps.push(AppNeeds { app: app, needs: skills, said: today_utc(), });
+    write_whole(f"{home}/needs.json", to_json(Apps { apps: apps, }));
+}

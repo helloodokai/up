@@ -3,11 +3,10 @@
 import "catalog";
 import "download";
 import "machine";
+import "pick";
+import "needs";
 
 const SPARE_DISK: i64 = 5_000_000_000;   // never fill the disk past this
-
-// macOS, Chrome and two more apps, as measured on a busy Mac: 6 + 10 + 2 GB.
-const OTHER_APPS: i64 = 18_000_000_000;
 
 // What a model works in beyond its files, as measured: 1.3 GB for a 15 GB one holding a long conversation.
 fn working_memory(size: i64) -> i64
@@ -21,24 +20,8 @@ pub struct Option { model: str, name: str, vision: bool, download_bytes: i64, }
 
 pub struct Plan { machine: Machine, choice: Option, fallbacks: List[Option], free_bytes: i64, enough_disk: bool, }
 
-// The most a model may take on a Mac with Chrome and two more apps open. Small ones share it in halves.
-fn share_of(ram: i64) -> i64
-  example share_of(38_000_000_000) == 20_000_000_000
-  example share_of(16_000_000_000) == 8_000_000_000
-{
-    return max(ram / 2, ram - OTHER_APPS);
-}
-
-fn needs(m: Model) -> i64 { return size_all(all_files(m)); }
-
-// The machine's models, best first, that leave its other apps their room.
-pub fn usable(c: Catalog, m: Machine) -> List[str] {
-    var out = list(str);
-    for id in ladder_for(c, m) {
-        if needs(find_model(c, id)) <= share_of(ram_bytes(m)) { out.push(id); }
-    }
-    return out;
-}
+// The models to try here, best first, for what this machine's apps need.
+fn usable(home: str, c: Catalog, m: Machine) -> List[str] uses Fs(read), Clock { return ladder(c, m, wanted(home), "", 1.0); }
 
 // Why this model must not be loaded now, "" when it may.
 pub fn crowded(model: Model) -> str uses Proc {
@@ -50,10 +33,10 @@ pub fn crowded(model: Model) -> str uses Proc {
 // The models to try, best first, or why there is nothing to try.
 pub struct Choice { ladder: List[str], problem: str, }
 
-pub fn choose_for(c: Catalog, m: Machine) -> Choice uses Proc {
-    let ladder = usable(c, m);
-    if ladder.len == 0 { return Choice { ladder: ladder, problem: "No model on the list leaves this Mac enough memory for its other apps.", }; }
-    return Choice { ladder: ladder, problem: crowded(find_model(c, ladder[0])), };
+pub fn choose_for(home: str, c: Catalog, m: Machine) -> Choice uses Fs(read), Proc, Clock {
+    let best = usable(home, c, m);
+    if best.len == 0 { return Choice { ladder: best, problem: "No model on the list leaves this Mac enough memory for its other apps.", }; }
+    return Choice { ladder: best, problem: crowded(find_model(c, best[0])), };
 }
 
 // What installing this model would still have to download, once `also` is here too.

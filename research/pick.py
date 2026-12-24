@@ -1,16 +1,14 @@
-"""Which models belong on the list, and in what order for each machine. Pure: no network, no files."""
+"""The models that could go on the list, in every size worth offering. Pure: no network, no files."""
 import re
 from dataclasses import dataclass, replace
-from statistics import mean, pstdev
+
+import evidence
 
 LICENCES = {"apache-2.0", "mit"}     # anyone may use these for anything
 QUANTS = {4: ("UD-Q4_K_XL", "UD-Q4_K_M", "Q4_K_M"), 3: ("UD-Q3_K_XL", "UD-IQ3_XXS")}   # best first
-PENALTY = {4: 0, 3: 0.15}            # quality lost to 3-bit. A guess: Epoch measured a third of it for 4-bit
+# Quality lost to 3-bit beyond what 4-bit loses. A guess: Epoch measured 0.02 to 0.07 for 4-bit against the whole model.
+PENALTY = {4: 0, 3: 0.15}
 READERS = ("F16", "BF16", "Q8_0")    # the part that reads images
-# What makes a model good to have around. Each is scored against all open models: 0 is the average one, 1 is well above.
-SKILLS = ("reasoning", "chat", "images", "coding")
-LEAD, SLIP = 0.15, 0.25              # to replace a model: ahead by this much overall, and behind by less than this at everything
-TOP = 3                              # models on a ladder before the fallback; each may be a big download
 
 
 @dataclass(frozen=True)
@@ -19,12 +17,11 @@ class Option:
     id: str
     name: str
     repo: str
-    skills: dict            # {skill: score}, where measured
     bits: int
     files: tuple            # ({url, bytes, sha256}, ...)
     reader: dict
-    table: int              # bytes of `files` that are only looked things up in, a little for each token
-    active: float           # the share of the rest that is read for each token
+    reads: int              # bytes read for each token
+    scores: dict            # {skill: estimate.Score}
     architecture: str
     licence: str
 
@@ -32,49 +29,28 @@ class Option:
     def bytes(self): return sum(f["bytes"] for f in self.files) + self.reader["bytes"]
 
     @property
-    def score(self): return mean(self.skills.values()) - PENALTY[self.bits]
+    def family(self): return family_of(self.repo)
 
 
-def squash(name, sizes=True):
-    """A model's name with only what tells it apart: "gemma-4-26B-A4B-it-qat" and "Gemma 4 26B A4B" are one model."""
-    words = re.sub(r"(?i)\b(it|qat|preview|instruct|gguf)\b", " ", re.sub(r"[-_/ ]+", " ", name)).lower()
-    if not sizes: words = re.sub(r"\ba?\d+(\.\d+)?b\b", " ", words)
-    return re.sub(r"[^a-z0-9.]", "", words)
+def family_of(repo): return evidence.squash(repo.removesuffix("-GGUF"))
 
 
-def score_of(name, board):
-    """The published score, or None. `board` is {name: score}. Never a guess from a similar name."""
-    known = {squash(k): v for k, v in board.items()}
-    return known.get(squash(name), known.get(squash(name, sizes=False)))
+def enough(row):
+    """Three published results, or Epoch's index, which is many tests in one, and another."""
+    return len(row) >= (2 if "reasoning" in row else 3)
 
 
-def skills_of(name, boards):
-    """{skill: score} for the skills somebody has measured, on one scale. `boards` is {skill: {name: score}}."""
-    found = {skill: score_of(name, board) for skill, board in boards.items()}
-    return {s: (v - mean(boards[s].values())) / pstdev(boards[s].values()) for s, v in found.items() if v is not None}
+def slug(name): return re.sub(r"[^a-z0-9.]+", "-", name.lower())
 
 
-def enough(skills):
-    """Tests and people must both have had their say."""
-    return "reasoning" in skills and len(skills) > 1
+def title(name):
+    """A model's name as people say it: "gemma-4-26B-A4B-it-qat" is Gemma 4 26B."""
+    words = [w for w in re.split(r"[-_ ]+", name) if not re.fullmatch(rf"(?i){evidence.FILLER}|A\d+B", w)]
+    words = [w.upper() if re.fullmatch(evidence.SIZE, w) else w for w in words]
+    return " ".join([words[0][0].upper() + words[0][1:], *words[1:]])
 
 
-def clearly_better(new, old):
-    shared = new.skills.keys() & old.skills.keys()
-    return new.score - old.score >= LEAD and all(new.skills[s] > old.skills[s] - SLIP for s in shared)
-
-
-def active_share(config):
-    """How much of a model each token reads: all of it, or a few of its experts and about a tenth besides."""
-    def find(key_pattern, d):
-        for k, v in d.items():
-            if isinstance(v, dict):
-                got = find(key_pattern, v)
-                if got: return got
-            elif v and re.fullmatch(key_pattern, k): return v
-    experts = find(r"num_experts|n_routed_experts|num_local_experts", config)
-    used = find(r"num_experts_per_tok|top_k_experts|num_experts_per_token", config)
-    return 0.1 + 0.9 * used / experts if experts and used else 1.0
+def after_squeezing(scores, bits): return {s: replace(v, mean=v.mean - PENALTY[bits]) for s, v in scores.items()}
 
 
 def files_for(tree, bits):
@@ -89,26 +65,13 @@ def files_for(tree, bits):
     return None
 
 
-def table_of(sizes):
-    """Bytes of the parts that are the same in every size of a model: a table kept as it is, looked up and not read through."""
-    if len(sizes) < 2: return 0
-    same = set.intersection(*({f["lfs"]["oid"] for f in files} for files in sizes))
-    return sum(f["size"] for f in sizes[0] if f["lfs"]["oid"] in same)
+def as_model(o):
+    """An option as the list has it. Its scores are the careful ones: a model nobody has tested has to look clearly better."""
+    return {"id": o.id, "name": o.name, "family": o.family, "files": list(o.files), "mmproj": o.reader, "reads": o.reads,
+            "scores": {s: round(v.careful, 2) for s, v in o.scores.items()}}
 
 
-def speed_on(o, machine): return machine.tokens_per_second(sum(f["bytes"] for f in o.files) - o.table, o.active)
-
-
-def ladder(options, machine, embedding_bytes, fallback, before=()):
-    """Best first: those likely to reach 30 tokens a second by quality, then 20. The fallback is last.
-    `before` is the ladder until now: its first model keeps its place until another is clearly better."""
-    def rank(o):
-        speed = speed_on(o, machine)
-        return (0, -o.score) if speed >= 30 else (1, -o.score) if speed >= 20 else (2, -speed)
-    best = {}                                          # one size of each model: the best that fits
-    for o in sorted((o for o in options if machine.fits(o.bytes + embedding_bytes)), key=rank): best.setdefault(squash(o.repo.split("/")[1]), o)
-    quick = [o for o in best.values() if rank(o)[0] < 2 and o.id != fallback]
-    kept = next((o for i in before for o in quick if o.id == i), None)
-    if kept: quick.sort(key=lambda o: (o != kept and not (rank(o)[0] <= rank(kept)[0] and clearly_better(o, kept)), o == kept))
-    return [o.id for o in quick[:TOP]] + [fallback]
-
+def in_order(options, last):
+    """Better first, and of two as good the one that reads less. `last` runs nearly anywhere, so it is the last resort."""
+    quality = lambda o: sum(v.careful for v in o.scores.values())
+    return sorted(options, key=lambda o: (o.id == last, -quality(o), o.reads))

@@ -46,9 +46,9 @@
     }
     const trouble = up.state === "failed" ? `${friendly(up.error)}${/[.!]$/.test(friendly(up.error)) ? "" : "."} ` : "";
     if (offer?.state !== "better") return trouble && { foot: `${trouble}You still have ${plain(s.name)}.`, quiets: [TURN_OFF] };
-    const size = `${gb(offer.download_bytes)} to download`;
+    const size = `${gb(offer.download_bytes)} to download`, at = offer.better_at ? `, better at ${offer.better_at}` : "";
     return {
-      foot: trouble || `A better model is out: ${plain(offer.name)}, ${size}${offer.enough_disk ? ". This one stays on until it is ready." : ", but the disk is too full."}`,
+      foot: trouble || `A better model is out: ${plain(offer.name)}${at}, ${size}${offer.enough_disk ? ". This one stays on until it is ready." : ", but the disk is too full."}`,
       button: offer.enough_disk && (trouble ? "Try again" : "Get it"), act: "replace",
       quiets: [{ text: "Not now", act: "later" }, { text: "Skip this one", act: "skip" }, TURN_OFF],
     };

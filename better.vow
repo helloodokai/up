@@ -1,8 +1,9 @@
 // Whether the list now has a better model for this machine than the one installed, and what the person said.
 
 import "catalog";
-import "plan";
+import "pick";
 import "system";
+import "needs";
 
 const LATER_DAYS: i64 = 14;
 
@@ -57,11 +58,42 @@ fn above(ladder: List[str], installed: str) -> List[str]
     return out;
 }
 
-// The best model here that is better than the installed one and has not been turned down, "" when there is none.
-pub fn better_model(home: str, c: Catalog, m: Machine, installed: str) -> str uses Fs(read), Clock {
+// The list, with the installed model on it when it has been taken off, so there is something to compare with.
+fn still_listing(c: Catalog, has: Model) -> Catalog
+  example still_listing(parse_catalog("{\"models\": [{\"id\": \"a\"}]}"), parse_catalog("{\"embedding\": {\"id\": \"b\", \"reads\": 5}}").embedding).models[0].id == "b"
+  example still_listing(parse_catalog("{\"models\": [{\"id\": \"a\"}]}"), parse_catalog("{\"embedding\": {\"id\": \"a\", \"reads\": 5}}").embedding).models.len == 1
+{
+    if has.reads == 0 or find_model(c, has.id).id != "" { return c; }
+    var models = list_of([has]);
+    for m in c.models { models.push(m); }
+    return Catalog { issued: c.issued, engine: c.engine, embedding: c.embedding, models: models, };
+}
+
+// How much faster models really run here than was worked out, from the installed one. Never trusted past double or half:
+// one measurement on a busy day says less than that.
+fn pace(measured: f64, expected: f64) -> f64
+  example pace(60.0, 50.0) == 1.2
+  example pace(500.0, 50.0) == 2.0
+  example pace(1.0, 50.0) == 0.5
+  example pace(0.0, 50.0) == 1.0
+  example pace(50.0, 0.0) == 1.0
+{
+    if measured <= 0.0 or expected <= 0.0 { return 1.0; }
+    let p = measured / expected;
+    return if p > 2.0 { 2.0 } else if p < 0.5 { 0.5 } else { p };
+}
+
+// A better model for this machine, and what it is clearly better at. id "" when there is none.
+pub struct Offer { id: str, at: str, }
+
+// The best model here that is better than the installed one and has not been turned down. `speed` is how fast that one is.
+pub fn better_model(home: str, listed: Catalog, m: Machine, has: Model, speed: f64) -> Offer uses Fs(read), Clock {
+    let c = still_listing(listed, has);
+    let old = find_model(c, has.id);
+    let wants = wanted(home);
     let answers = read_answers(home);
-    for id in above(usable(c, m), installed) {
-        if not put_off(answers, id, today_utc()) { return id; }
+    for id in above(ladder(c, m, wants, has.id, pace(speed, speed_on(old, m))), has.id) {
+        if not put_off(answers, id, today_utc()) { return Offer { id: id, at: better_at(find_model(c, id).scores, old.scores, wants), }; }
     }
-    return "";
+    return Offer { id: "", at: "", };
 }

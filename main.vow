@@ -1,5 +1,7 @@
 // up: one local model service for every app on this machine.
 //   up plan | install --yes | status | start | stop | check | replace ID | later ID | skip ID
+//   up for APP NEED...        what an app needs a model for, so the best one is the best for it
+//   up ladder LIST ASKS      for the research: what every machine in ASKS would get from LIST
 // Every answer is JSON, one object to a line.
 
 import "better";
@@ -10,16 +12,19 @@ import "guard";
 import "install";
 import "list";
 import "machine";
+import "pick";
 import "plan";
 import "progress";
 import "server";
+import "skills";
 import "system";
+import "needs";
 
 struct Ready { state: str, base_url: str, embeddings_url: str, model: str, name: str, vision: bool, tokens_per_sec: f64, slow: bool, asleep: bool, upgrade: Progress, }
 
 struct Quiet { state: str, name: str, downloaded_bytes: i64, why: str, }
 
-struct Better { state: str, model: str, name: str, vision: bool, download_bytes: i64, replaces: str, enough_disk: bool, }
+struct Better { state: str, model: str, name: str, vision: bool, better_at: str, download_bytes: i64, replaces: str, enough_disk: bool, }
 
 fn ready_line(r: Running, i: Installed, upgrade: Progress, asleep: bool) -> str
   example json_str(ready_line(Running { main_pid: 1, main_port: 81, embedding_pid: 2, embedding_port: 82, room: 0, }, Installed { setup: no_setup(), vision: true, speed: 41.0, }, failed(""), false), "base_url", "") == "http://127.0.0.1:81/v1"
@@ -56,9 +61,9 @@ fn load_or_fail(home: str) -> Catalog uses Fs, Proc, Ffi, Io {
     return l.catalog;
 }
 
-fn plan_command(home: str) uses Fs, Proc, Ffi, Io {
+fn plan_command(home: str) uses Fs, Proc, Clock, Ffi, Io {
     let c = load_or_fail(home);
-    let choice = choose_for(c, this_machine());
+    let choice = choose_for(home, c, this_machine());
     if choice.problem != "" { fail(choice.problem); }
     say(to_json(make_plan(home, c, choice.ladder)));
 }
@@ -104,17 +109,18 @@ fn install_command(home: str) uses Fs, Proc, Net("127.0.0.1"), Clock, Ffi, Io {
 
 // What the list offers in place of the installed model.
 fn better_line(home: str) -> str uses Fs, Proc, Clock, Ffi, Io {
-    let i = read_installed(home).setup.main;
-    let nothing = Better { state: "current", model: "", name: "", vision: false, download_bytes: 0, replaces: i.name, enough_disk: true, };
+    let has = read_installed(home);
+    let i = has.setup.main;
+    let nothing = Better { state: "current", model: "", name: "", vision: false, better_at: "", download_bytes: 0, replaces: i.name, enough_disk: true, };
     if i.id == "" { fail("Nothing is installed yet"); }
     let c = load_or_fail(home);
-    let id = better_model(home, c, this_machine(), i.id);
-    clear_leftovers(home, find_model(c, id));
-    if id == "" { return to_json(nothing); }
-    let m = find_model(c, id);
+    let offer = better_model(home, c, this_machine(), i, has.speed);
+    let m = find_model(c, offer.id);
+    clear_leftovers(home, m);
+    if m.id == "" { return to_json(nothing); }
     let files = files_for(home, c, m);
     return to_json(Better {
-        state: "better", model: id, name: m.name, vision: has_vision(m), replaces: i.name,
+        state: "better", model: m.id, name: m.name, vision: has_vision(m), better_at: offer.at, replaces: i.name,
         download_bytes: still_needed(home, files, list(File)), enough_disk: room_for(home, files),
     });
 }
@@ -178,11 +184,42 @@ fn given(i: i64) -> str uses Io {
     return arg(i);
 }
 
+// An app says what it needs a model for.
+struct Noted { state: str, app: str, needs: List[str], }
+
+fn for_command(home: str, app: str) uses Fs, Clock, Ffi, Io {
+    var skills = list(str);
+    for i in 3..arg_count() { skills.push(arg(i)); }
+    if app == "" or skills.len == 0 or not all_known(skills) { fail(f"Say it as: up for APP NEED... where NEED is one of {all_skills().join(", ")}"); }
+    keep_needs(home, app, skills);
+    say(to_json(Noted { state: "noted", app: app, needs: skills, }));
+}
+
+// One machine, and what its apps need, for `up ladder`.
+struct Ask { machine: Machine, wants: Skills, has: str, }
+
+struct Asks { asks: List[Ask], }
+
+// The models it would try, and how fast each should be.
+struct Picks { ladder: List[str], tokens_per_sec: List[f64], }
+
+fn ladder_command(list_path: str, asks_path: str) uses Fs(read), Ffi {
+    let c = parse_catalog(try_read_file(list_path, ""));
+    for a in from_json(try_read_file(asks_path, ""), Asks { asks: list(Ask), }).asks {
+        let best = ladder(c, a.machine, a.wants, a.has, 1.0);
+        var speeds = list(f64);
+        for id in best { speeds.push(speed_on(find_model(c, id), a.machine)); }
+        say(to_json(Picks { ladder: best, tokens_per_sec: speeds, }));
+    }
+}
+
 fn main() uses Io, Env, Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
     let home = env("UP_HOME", f"{env("HOME", "")}/.up");
     make_dir(f"{home}/files");
     make_dir(f"{home}/models");
     let command = given(1);
+    if command == "for" { for_command(home, given(2)); return; }
+    if command == "ladder" { ladder_command(given(2), given(3)); return; }
     if command == "plan" { plan_command(home); return; }
     if command == "status" { say(status_line(home)); return; }
     if command == "start" { start_command(home); return; }
@@ -193,6 +230,6 @@ fn main() uses Io, Env, Fs, Proc, Net("127.0.0.1"), Clock, Ffi {
     if command == "replace" { replace_command(home, given(2)); return; }
     if command == "guard" { guard(home, parse_i64(given(2), 0)); return; }
     if command == "install" { fail("Show the person `up plan` first, then run `up install --yes`"); }
-    eprintln("usage: up plan | install --yes | status | start | stop | check | replace ID | later ID | skip ID");
+    eprintln("usage: up plan | install --yes | status | start | stop | check | replace ID | later ID | skip ID | for APP NEED...");
     exit(2);
 }

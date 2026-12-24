@@ -1,0 +1,57 @@
+// The kinds of work a model is scored on, and an app can say it needs. Pure.
+
+// For a model, how good it is at each: 0 is the average of the models on offer, 1 is well above. For apps, how much
+// each kind matters to them.
+pub struct Skills { chat: f64, writing: f64, images: f64, coding: f64, agents: f64, reasoning: f64, }
+
+pub fn no_skills() -> Skills { return Skills { chat: 0.0, writing: 0.0, images: 0.0, coding: 0.0, agents: 0.0, reasoning: 0.0, }; }
+
+// What matters when no app has said: a good all-rounder.
+pub fn all_round() -> Skills { return Skills { chat: 1.0, writing: 0.0, images: 1.0, coding: 1.0, agents: 0.0, reasoning: 1.0, }; }
+
+pub fn all_skills() -> List[str] { return list_of(["chat", "writing", "images", "coding", "agents", "reasoning"]); }
+
+pub fn at(s: Skills, skill: str) -> f64
+  example at(all_round(), "images") == 1.0
+  example at(all_round(), "agents") == 0.0
+  example at(all_round(), "nonsense") == 0.0
+{
+    if skill == "chat" { return s.chat; }
+    if skill == "writing" { return s.writing; }
+    if skill == "images" { return s.images; }
+    if skill == "coding" { return s.coding; }
+    if skill == "agents" { return s.agents; }
+    if skill == "reasoning" { return s.reasoning; }
+    return 0.0;
+}
+
+// `share` more weight on each of these uses.
+pub fn adding(s: Skills, skills: List[str], share: f64) -> Skills
+  example adding(no_skills(), list_of(["chat", "coding"]), 0.5) == Skills { chat: 0.5, writing: 0.0, images: 0.0, coding: 0.5, agents: 0.0, reasoning: 0.0, }
+  example adding(no_skills(), all_skills(), 2.0) == Skills { chat: 2.0, writing: 2.0, images: 2.0, coding: 2.0, agents: 2.0, reasoning: 2.0, }
+{
+    var out = s;
+    for u in skills {
+        if u == "chat" { out.chat = out.chat + share; }
+        if u == "writing" { out.writing = out.writing + share; }
+        if u == "images" { out.images = out.images + share; }
+        if u == "coding" { out.coding = out.coding + share; }
+        if u == "agents" { out.agents = out.agents + share; }
+        if u == "reasoning" { out.reasoning = out.reasoning + share; }
+    }
+    return out;
+}
+
+// One figure for a model: its scores, weighed by what is wanted of it.
+pub fn quality(scores: Skills, wants: Skills) -> f64
+  example quality(Skills { chat: 1.0, writing: 0.0, images: 0.0, coding: 3.0, agents: 9.0, reasoning: 0.0, }, adding(no_skills(), list_of(["chat", "coding"]), 1.0)) == 2.0
+  example quality(all_round(), no_skills()) == 0.0
+{
+    var sum = 0.0;
+    var weight = 0.0;
+    for u in all_skills() {
+        sum = sum + at(scores, u) * at(wants, u);
+        weight = weight + at(wants, u);
+    }
+    return if weight > 0.0 { sum / weight } else { 0.0 };
+}
